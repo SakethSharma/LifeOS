@@ -2,132 +2,51 @@
   <header class="page-header">
     <div>
       <span class="eyebrow">Application Preferences</span>
-
       <h1>Settings</h1>
-
-      <p>
-        Configure your LifeOS preferences and personal dashboard experience.
-      </p>
+      <p>Currency, AI and your data.</p>
     </div>
   </header>
+
+  @if (status(); as s) {
+    <div class="notice" [class.notice-error]="s.tone === 'error'" role="status">{{ s.text }}</div>
+  }
 
   <div class="settings-layout">
     <section class="settings-card">
       <div class="section-heading">
-        <div class="section-icon">◐</div>
-
+        <div class="section-icon" aria-hidden="true">₹</div>
         <div>
-          <h2>Appearance</h2>
-
-          <p>Customize how LifeOS looks on your device.</p>
+          <h2>Currency</h2>
+          <p>Symbol used when showing amounts. Amounts themselves are not converted.</p>
         </div>
       </div>
 
       <div class="setting-row">
         <div>
-          <h3>Theme</h3>
-
-          <p>Choose the appearance of the application.</p>
+          <h3>Display currency</h3>
+          <p>Applies across the app, receipts and exports.</p>
         </div>
 
-        <select class="setting-select" aria-label="Theme">
-          <option value="system">System Default</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
+        <select class="setting-select" aria-label="Currency" [value]="currency()" [disabled]="busy()" (change)="setCurrency($any($event.target).value)">
+          @for (c of currencies; track c.code) {
+            <option [value]="c.code" [selected]="c.code === currency()">{{ c.code }} ({{ c.symbol }}) · {{ c.name }}</option>
+          }
         </select>
       </div>
     </section>
 
     <section class="settings-card">
       <div class="section-heading">
-        <div class="section-icon">₹</div>
-
-        <div>
-          <h2>Regional Preferences</h2>
-
-          <p>Configure currency and date display preferences.</p>
-        </div>
-      </div>
-
-      <div class="setting-row">
-        <div>
-          <h3>Currency</h3>
-
-          <p>Currency used when displaying transaction amounts.</p>
-        </div>
-
-        <select class="setting-select" aria-label="Currency">
-          <option value="INR">INR (₹)</option>
-          <option value="USD">USD ($)</option>
-          <option value="EUR">EUR (€)</option>
-          <option value="GBP">GBP (£)</option>
-          <option value="JPY">JPY (¥)</option>
-        </select>
-      </div>
-
-      <div class="setting-row">
-        <div>
-          <h3>Date Format</h3>
-
-          <p>Format used for dates throughout the application.</p>
-        </div>
-
-        <select class="setting-select" aria-label="Date format">
-          <option value="MMM d, yyyy">Sep 20, 2026</option>
-          <option value="d MMM yyyy">20 Sep 2026</option>
-          <option value="yyyy-MM-dd">2026-09-20</option>
-          <option value="dd/MM/yyyy">20/09/2026</option>
-          <option value="MM/dd/yyyy">09/20/2026</option>
-        </select>
-      </div>
-    </section>
-
-    <section class="settings-card">
-      <div class="section-heading">
-        <div class="section-icon">▦</div>
-
-        <div>
-          <h2>Dashboard Preferences</h2>
-
-          <p>Configure the default period used in your dashboard.</p>
-        </div>
-      </div>
-
-      <div class="setting-row">
-        <div>
-          <h3>Default Date Range</h3>
-
-          <p>Initial date range selected when opening the dashboard.</p>
-        </div>
-
-        <select class="setting-select" aria-label="Default date range">
-          <option value="this_month">This Month</option>
-          <option value="previous_month">Previous Month</option>
-          <option value="last_3_months">Last 3 Months</option>
-          <option value="last_6_months">Last 6 Months</option>
-          <option value="this_year">This Year</option>
-        </select>
-      </div>
-    </section>
-
-    <section class="settings-card">
-      <div class="section-heading">
-        <div class="section-icon">✦</div>
-
+        <div class="section-icon" aria-hidden="true">✦</div>
         <div>
           <h2>AI Provider</h2>
-
-          <p>
-            AI Insights and the salary document reader use your own AI provider
-            account.
-          </p>
+          <p>AI Insights, monthly analysis, trip summaries and the salary document reader use your own AI provider account.</p>
         </div>
       </div>
 
       <div class="setting-row">
         <div>
           <h3>{{ aiStatusText() }}</h3>
-
           <p>
             @if (aiConnection(); as c) {
               {{ aiProviderLabel() }} · <span class="ai-key-hint">{{ c.keyHint }}</span>
@@ -143,48 +62,70 @@
       </div>
     </section>
 
-    <section class="settings-card">
+    <section class="settings-card" id="sms-import">
       <div class="section-heading">
-        <div class="section-icon">✉</div>
-
+        <div class="section-icon" aria-hidden="true">✉</div>
         <div>
-          <h2>SMS Import</h2>
-
-          <p>Add bank, UPI and card transactions from your SMS — processed only on this phone.</p>
+          <h2>SMS Transaction Import</h2>
+          <p>Add bank, UPI and card transactions from your SMS automatically, on this phone only.</p>
         </div>
       </div>
-
       <app-sms-import-card />
     </section>
 
     <section class="settings-card">
       <div class="section-heading">
-        <div class="section-icon">⌑</div>
-
+        <div class="section-icon" aria-hidden="true">⌑</div>
         <div>
-          <h2>Privacy and Data</h2>
-
-          <p>Understand how your LifeOS data is managed.</p>
+          <h2>Your Data</h2>
+          <p>{{ transactionCount() }} transaction(s) and {{ tripCount() }} trip(s), stored only on this device.</p>
         </div>
       </div>
 
-      <div class="privacy-note">
-        <strong>Local-first storage</strong>
-
-        <p>
-          Your transactions are designed to be stored locally in your browser
-          using IndexedDB.
-        </p>
+      <div class="setting-row">
+        <div>
+          <h3>Back up</h3>
+          <p>A complete copy (transactions, trips, balances) you can restore later or on another device.</p>
+        </div>
+        <button type="button" class="btn btn-secondary" (click)="exportBackup()">Download Backup</button>
       </div>
 
-      <div class="privacy-note">
-        <strong>External synchronization</strong>
+      <div class="setting-row">
+        <div>
+          <h3>Export CSV</h3>
+          <p>Transactions as a spreadsheet. CSV can't be restored; use a backup for that.</p>
+        </div>
+        <button type="button" class="btn btn-secondary" [disabled]="transactionCount() === 0" (click)="exportCsv()">Download CSV</button>
+      </div>
 
-        <p>
-          Cloud synchronization is not enabled by default. Future integrations
-          should require explicit configuration.
-        </p>
+      <div class="setting-row">
+        <div>
+          <h3>Restore</h3>
+          <p>Adds records from a LifeOS backup (.json). Records with the same ID are replaced; nothing else is removed.</p>
+        </div>
+        <label class="btn btn-secondary file-btn" [class.disabled]="busy()">
+          Choose Backup
+          <input type="file" accept="application/json,.json" class="visually-hidden" [disabled]="busy()" (change)="onImportFile($event)" />
+        </label>
+      </div>
+
+      <div class="setting-row danger-row">
+        <div>
+          <h3>Delete all data</h3>
+          <p>Permanently deletes every transaction, trip and saved AI analysis on this device. Settings and AI connections stay.</p>
+        </div>
+        <button type="button" class="btn btn-danger" [disabled]="busy() || (transactionCount() === 0 && tripCount() === 0)" (click)="confirmingDelete.set(true)">Delete All</button>
       </div>
     </section>
   </div>
 </section>
+
+<app-confirm-dialog
+  [open]="confirmingDelete()"
+  title="Delete all data?"
+  [message]="'This permanently deletes ' + transactionCount() + ' transaction(s) and ' + tripCount() + ' trip(s) from this device. Download a backup first if you may need them.'"
+  confirmText="Delete Everything"
+  [danger]="true"
+  (confirmed)="deleteAll()"
+  (cancelled)="confirmingDelete.set(false)"
+/>

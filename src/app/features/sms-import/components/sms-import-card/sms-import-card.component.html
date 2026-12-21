@@ -1,50 +1,34 @@
 @if (!available) {
   <p class="sms-note">
     @if (androidWithoutSms) {
-      SMS import isn't included in this version of the LifeOS app. Everything
-      else works as usual — add transactions manually or import a file.
+      SMS transaction import isn't included in this version of the LifeOS app (the "standard" build has no SMS
+      permission). Everything else works as usual — add transactions manually or restore a backup.
     } @else {
-      SMS import is available in the LifeOS Android app. Browsers can't read
-      text messages.
+      SMS transaction import is available only in the LifeOS Android app. Browsers and iPhones can't read text
+      messages.
     }
   </p>
-} @else if (!state().onboarded) {
-  <!-- First time: explain before asking Android for anything. -->
-  <div class="sms-intro">
-    <ul class="sms-points">
-      <li>LifeOS reads bank, UPI and card SMS to add your transactions automatically.</li>
-      <li>Messages are processed only on this phone — never sent to AI or any server.</li>
-      <li>OTPs, offers, reminders, failed payments and personal messages are skipped.</li>
-      <li>Only the transaction details are saved, not your messages.</li>
-    </ul>
-
-    <fieldset class="sms-period">
-      <legend>Import transactions from</legend>
-      @for (o of options; track o.value) {
-        <label class="sms-period-option" [class.selected]="chosenMonths() === o.value">
-          <input type="radio" name="sms-period" [value]="o.value" [checked]="chosenMonths() === o.value" (change)="chosenMonths.set(o.value)" />
-          {{ o.label }}
-        </label>
-      }
-    </fieldset>
-
-    <button type="button" class="btn sms-primary" [disabled]="busy() || scanning()" (click)="enable()">
-      Allow SMS access &amp; import
-    </button>
-    <p class="sms-caption">Android will ask you to allow LifeOS to read SMS. You can turn this off any time.</p>
-  </div>
+} @else if (!state().onboarded || !hasConsent()) {
+  <!-- Prominent disclosure first; Android is asked only after "Agree". -->
+  <app-sms-disclosure [busy]="busy() || scanning()" (agreed)="onAgree($event)" />
+  @if (state().onboarded && !hasConsent()) {
+    <p class="sms-caption">The SMS explanation was updated. Please read it and agree again to keep importing.</p>
+  }
 } @else {
   @if (permission() !== "granted") {
     <div class="sms-permission" role="status">
       <strong>SMS permission is off</strong>
       @if (permission() === "denied") {
-        <p>Android won't show the request again. Turn on SMS for LifeOS in Android Settings → Permissions.</p>
+        <p>
+          Android won't show the request again. Open Android Settings → Permissions → SMS and choose Allow, then come
+          back here.
+        </p>
         <div class="sms-actions">
           <button type="button" class="btn btn-secondary btn-sm" (click)="openAndroidSettings()">Open Android Settings</button>
           <button type="button" class="btn btn-ghost btn-sm" (click)="requestPermission()">I've turned it on</button>
         </div>
       } @else {
-        <p>LifeOS needs permission to read SMS to import transactions. Everything else keeps working without it.</p>
+        <p>LifeOS needs SMS access to import transactions. Everything else keeps working without it.</p>
         <div class="sms-actions">
           <button type="button" class="btn btn-secondary btn-sm" [disabled]="busy()" (click)="requestPermission()">Allow SMS access</button>
         </div>
@@ -55,7 +39,9 @@
   <div class="sms-row">
     <div>
       <h3>Import from SMS</h3>
-      <p>{{ state().enabled ? "On — new messages are checked when you open LifeOS." : "Off — imported transactions are kept." }}</p>
+      <p>
+        {{ state().enabled ? "On — checked when you open LifeOS and while it's open." : "Off — imported transactions are kept." }}
+      </p>
     </div>
     <button
       type="button"
@@ -80,8 +66,12 @@
   </div>
 
   <dl class="sms-status">
-    <div><dt>Last successful scan</dt><dd>{{ lastScanText() }}</dd></div>
     <div><dt>Status</dt><dd>{{ statusText() }}</dd></div>
+    <div><dt>SMS permission</dt><dd>{{ permissionText() }}</dd></div>
+    <div><dt>Last successful import</dt><dd>{{ lastScanText() }}</dd></div>
+    <div><dt>Imported transactions</dt><dd>{{ importedCount() }}</dd></div>
+    <div><dt>Ignored messages</dt><dd>{{ state().totals?.ignored ?? 0 }}</dd></div>
+    <div><dt>Waiting for review</dt><dd>{{ reviewCount() }}</dd></div>
   </dl>
 
   @if (scanning()) {
@@ -103,7 +93,7 @@
 
     <div class="sms-actions">
       <button type="button" class="btn sms-primary" [disabled]="!state().enabled || permission() !== 'granted' || busy()" (click)="scanNow()">
-        Scan messages now
+        Sync now
       </button>
       @if (reviewCount() > 0) {
         <button type="button" class="btn btn-secondary" (click)="showReview.set(!showReview())">
@@ -116,20 +106,79 @@
   @if (showReview() && reviewCount() > 0) {
     <app-sms-review [symbol]="currencySymbol()" />
   }
+}
 
-  <div class="sms-reset">
-    @if (confirmingReset()) {
-      <p>
-        This forgets which messages were scanned, rejected or awaiting review,
-        and turns SMS import off. Your transactions are not deleted, and
-        re-scanning won't duplicate them.
-      </p>
-      <div class="sms-actions">
-        <button type="button" class="btn btn-danger btn-sm" [disabled]="busy() || scanning()" (click)="confirmReset()">Reset SMS import</button>
-        <button type="button" class="btn btn-ghost btn-sm" (click)="confirmingReset.set(false)">Cancel</button>
-      </div>
-    } @else {
-      <button type="button" class="link-btn" [disabled]="scanning()" (click)="confirmingReset.set(true)">Reset SMS import data…</button>
-    }
-  </div>
+@if (available) {
+  @if (actionError()) {
+    <p class="sms-result sms-error" role="alert">{{ actionError() }}</p>
+  }
+  @if (deleteMessage()) {
+    <p class="sms-result" role="status">{{ deleteMessage() }}</p>
+  }
+
+  <details class="sms-help">
+    <summary>Troubleshooting</summary>
+    <ul>
+      <li>
+        <strong>No permission dialog, or "Restricted setting":</strong> on Android 13 and later, apps installed from a
+        downloaded APK may have SMS access blocked. Open Android Settings → Apps → LifeOS → ⋮ (top right) →
+        "Allow restricted settings", then allow SMS under Permissions.
+      </li>
+      <li>
+        <strong>Play Protect blocked the install:</strong> Google may block installing downloaded apps that request SMS
+        access. Use the "standard" LifeOS build (no SMS import) or a Play Store release.
+      </li>
+      <li>
+        <strong>A transaction is missing:</strong> tap Sync now. Messages from personal numbers, OTPs, offers, failed
+        or pending payments and balance-only alerts are skipped on purpose; unclear ones wait under Review.
+      </li>
+      <li>
+        <strong>Imported twice?</strong> LifeOS matches bank references, repeated alerts and same-amount entries
+        within a day. A possible duplicate goes to Review instead of being added.
+      </li>
+      <li>
+        <strong>Imported notes say "Add a note":</strong> imported transactions are marked as needing notes. Filter
+        them in Transactions → Filters → Needs notes.
+      </li>
+    </ul>
+  </details>
+
+  <details class="sms-help">
+    <summary>Privacy</summary>
+    <ul>
+      <li>Android's SMS permission gives access to all SMS. LifeOS sorts them on this phone and uses only transaction alerts.</li>
+      <li>Saved per transaction: amount, date/time, direction, mode, bank, payee or sender, last 4 digits and the bank reference. Never the message text.</li>
+      <li>Nothing from your SMS is sent to LifeOS servers, AI, advertisers or analytics. Messages are not read while LifeOS is closed.</li>
+      <li>Skipped messages leave only a one-way fingerprint (so they aren't checked again), deleted after 200 days.</li>
+    </ul>
+  </details>
+
+  @if (state().onboarded) {
+    <div class="sms-reset">
+      @if (confirmingDelete()) {
+        <p>
+          Delete all {{ importedCount() }} SMS-imported transactions and the SMS import history, and turn SMS import
+          off? Transactions you entered yourself are not affected. This can't be undone.
+        </p>
+        <div class="sms-actions">
+          <button type="button" class="btn btn-danger btn-sm" [disabled]="busy() || scanning()" (click)="deleteImported()">Delete imported data</button>
+          <button type="button" class="btn btn-ghost btn-sm" (click)="confirmingDelete.set(false)">Cancel</button>
+        </div>
+      } @else if (confirmingReset()) {
+        <p>
+          This forgets which messages were scanned, rejected or awaiting review, and turns SMS import off. Your
+          transactions are not deleted, and re-scanning won't duplicate them.
+        </p>
+        <div class="sms-actions">
+          <button type="button" class="btn btn-danger btn-sm" [disabled]="busy() || scanning()" (click)="confirmReset()">Reset SMS import</button>
+          <button type="button" class="btn btn-ghost btn-sm" (click)="confirmingReset.set(false)">Cancel</button>
+        </div>
+      } @else {
+        <button type="button" class="link-btn" [disabled]="scanning()" (click)="confirmingDelete.set(true); deleteMessage.set(null)">
+          Delete SMS-imported transactions…
+        </button>
+        <button type="button" class="link-btn" [disabled]="scanning()" (click)="confirmingReset.set(true)">Reset SMS import history…</button>
+      }
+    </div>
+  }
 }

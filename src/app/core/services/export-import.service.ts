@@ -1,37 +1,74 @@
-import { Injectable } from '@angular/core';
-import { Transaction } from '../models/transaction.model';
+import { Injectable, inject } from '@angular/core';
 import { TransactionService } from './transaction.service';
 import { SettingsService } from './settings.service';
+import { TripService } from './trip.service';
+import { db } from '../repositories/database';
+import { MAX_BACKUP_BYTES, buildBackup, parseBackup, transactionsCsv } from '../utilities/backup.util';
 
-export interface ExportData {
-  version: string;
-  exportedAt: string;
-  transactions: Transaction[];
-  settings: Record<string, unknown> | null;
+export interface ImportSummary {
+  transactions: number;
+  trips: number;
+  tripLedger: number;
 }
 
+/** Backup (JSON), CSV export, restore and delete-everything for the Settings page. */
 @Injectable({ providedIn: 'root' })
 export class ExportImportService {
-  constructor(
-    private transactionService: TransactionService,
-    private settingsService: SettingsService
-  ) {}
+  private transactionService = inject(TransactionService);
+  private tripService = inject(TripService);
+  private settingsService = inject(SettingsService);
 
-  async exportData(): Promise<string> {
-    const transactions = this.transactionService.transactions();
+  backupJson(): string {
     const settings = this.settingsService.current;
-
-    const data: ExportData = {
-      version: '1.0.0',
-      exportedAt: new Date().toISOString(),
-      transactions,
-      settings: settings ? { ...settings } : null,
-    };
-
-    return JSON.stringify(data, null, 2);
+    return JSON.stringify(
+      buildBackup(
+        this.transactionService.transactions(),
+        this.tripService.trips(),
+        this.tripService.ledger(),
+        settings ? { ...settings } : null,
+      ),
+      null,
+      2,
+    );
   }
 
-  downloadFile(content: string, filename: string, mimeType: string): void {
+  csv(): string {
+    return transactionsCsv(this.transactionService.transactions(), this.tripService.titles());
+  }
+
+  /**
+   * Restores a backup file. Records are added, or replace the record with the
+   * same id; nothing else is removed. The whole file is validated first.
+   */
+  async restore(file: File): Promise<ImportSummary> {
+    if (file.size > MAX_BACKUP_BYTES) {
+      throw new Error('This file is too large to be a LifeOS backup.');
+    }
+    const result = parseBackup(await file.text());
+    if (!result.ok) throw new Error(result.error);
+
+    const { transactions, trips, tripLedger } = result.data;
+    await this.transactionService.bulkPut(transactions);
+    if (trips.length || tripLedger.length) {
+      await this.tripService.bulkPut(trips, tripLedger);
+    }
+    return { transactions: transactions.length, trips: trips.length, tripLedger: tripLedger.length };
+  }
+
+  /** Deletes all transactions, trips, trip balance history and saved AI analyses. Settings stay. */
+  async deleteAllData(): Promise<void> {
+    await this.transactionService.deleteAll();
+    await this.tripService.deleteAll();
+    await db.aiCache.clear();
+    // SMS import: scan history, review items and consent/on-off state (import is off afterwards).
+    await db.transaction('rw', db.smsMessages, db.smsImportState, async () => {
+      await db.smsMessages.clear();
+      await db.smsImportState.clear();
+    });
+  }
+
+  /** Saves a file through the browser's download. */
+  download(content: string, filename: string, mimeType: string): void {
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -40,68 +77,6 @@ export class ExportImportService {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }
-
-  exportCsv(transactions: Transaction[]): string {
-    const headers = ['ID', 'Type', 'Amount', 'Category', 'Date', 'Description', 'Payment Method', 'Notes', 'Created At'];
-    const rows = transactions.map((t) => [
-      t.id,
-      t.type,
-      t.amount.toString(),
-      t.category,
-      t.date,
-      this.csvEscape(t.description),
-      this.csvEscape(t.paymentMethod ?? ''),
-      this.csvEscape(t.notes ?? ''),
-      t.createdAt,
-    ]);
-    return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-  }
-
-  private csvEscape(value: string): string {
-    if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-      return `"${value.replace(/"/g, '""')}"`;
-    }
-    return value;
-  }
-
-  validateImport(json: string): { valid: boolean; data?: ExportData; error?: string } {
-    try {
-      const parsed = JSON.parse(json);
-      if (!parsed.version || !parsed.transactions || !Array.isArray(parsed.transactions)) {
-        return { valid: false, error: 'Invalid file format: missing version or transactions array' };
-      }
-      for (const t of parsed.transactions) {
-        if (!t.id || !t.type || typeof t.amount !== 'number' || !t.category || !t.date) {
-          return { valid: false, error: 'Invalid transaction data: missing required fields' };
-        }
-        if (t.type !== 'income' && t.type !== 'expense') {
-          return { valid: false, error: `Invalid transaction type: ${t.type}` };
-        }
-      }
-      return { valid: true, data: parsed as ExportData };
-    } catch (e) {
-      return { valid: false, error: 'Invalid JSON file' };
-    }
-  }
-
-  async importData(json: string): Promise<{ success: boolean; count: number; error?: string }> {
-    const result = this.validateImport(json);
-    if (!result.valid || !result.data) {
-      return { success: false, count: 0, error: result.error };
-    }
-
-    try {
-      const transactions = result.data.transactions.map((t) => ({
-        ...t,
-        createdAt: t.createdAt ?? new Date().toISOString(),
-        updatedAt: t.updatedAt ?? new Date().toISOString(),
-      }));
-      await this.transactionService.bulkAdd(transactions);
-      return { success: true, count: transactions.length };
-    } catch (e) {
-      return { success: false, count: 0, error: 'Failed to import data into database' };
-    }
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }

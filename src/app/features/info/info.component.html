@@ -27,9 +27,9 @@
           <div>
             <h3>Stored on this device</h3>
             <p>
-              Your transactions and settings are saved locally in this browser
-              (or the LifeOS app) using IndexedDB. LifeOS has no accounts and no
-              server database.
+              Your transactions, trips, trip balances and settings are saved
+              locally in this browser (or the LifeOS app) using IndexedDB.
+              LifeOS has no accounts and no server database.
             </p>
           </div>
         </li>
@@ -54,10 +54,18 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
           </span>
           <div>
-            <h3>No permissions required</h3>
+            <h3>SMS are read only if you turn it on</h3>
             <p>
-              LifeOS does not request microphone, camera, location, contacts, or
-              notification access. Files you attach are chosen by you through
+              The website and the standard Android app never read SMS. The
+              Android version with SMS Transaction Import reads your SMS inbox
+              only after you agree to its explanation and allow Android's SMS
+              permission. That permission covers all your SMS; LifeOS checks
+              them on this phone and keeps only transaction details (amount,
+              date and time, mode, bank, payee or sender, last 4 digits,
+              reference) — never the message text. Nothing from your SMS is
+              sent to any server, AI provider, advertiser or analytics. Turn it
+              off or delete imported transactions in Settings → SMS
+              Transaction Import. Files you attach are chosen by you through
               your device's file picker.
             </p>
           </div>
@@ -71,20 +79,8 @@
             <h3>Not auto-synced</h3>
             <p>
               Data is not synchronized to other devices. Clearing your browser
-              or app data may remove it — use Export in Settings to keep a copy.
-            </p>
-          </div>
-        </li>
-
-        <li class="fact">
-          <span class="fact-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" /></svg>
-          </span>
-          <div>
-            <h3>Cloud sync (future)</h3>
-            <p>
-              Optional cloud synchronization may be added in a future version.
-              Today there is no sync.
+              or app data removes it, so use Download Backup in Settings to keep
+              a copy; Restore brings it back on any device.
             </p>
           </div>
         </li>
@@ -207,7 +203,21 @@
                 <li>Any images or PDFs you attach.</li>
               </ul>
 
-              <p><strong>Never sent:</strong> transaction descriptions, notes, payment methods, or your full transaction list.</p>
+              <p><strong>Sent when you ask for a monthly spending analysis</strong> (Home → Monthly spending analysis → Ask AI):</p>
+              <ul>
+                <li>That month's income, expenses and savings rate, totals and counts per category, the same figures for the previous month, the dates, categories and amounts of the three largest expenses, and spending per weekday.</li>
+              </ul>
+
+              <p><strong>Sent when you generate an AI trip summary</strong> (only for that trip):</p>
+              <ul>
+                <li>The trip's title, description, location, dates, members, itinerary, other details and memory points.</li>
+                <li>Its transactions' dates, categories, amounts, cash or online, descriptions (not for transactions imported from SMS), trip notes and memories.</li>
+                <li>The spending and balance figures LifeOS calculated for the trip.</li>
+              </ul>
+
+              <p><strong>Never sent:</strong> transaction notes, special notes, merchants, other trips, your full transaction list, or SMS messages and anything read from them other than amounts, dates and categories. Chat and monthly analysis never include transaction descriptions.</p>
+
+              <p>AI answers are saved on this device so the same analysis isn't requested twice; a new request is made only when you ask, and LifeOS tells you when the data has changed since.</p>
 
               <p>
                 <strong>Your API key:</strong> checked with your provider once,
@@ -234,6 +244,27 @@
               <div>
                 <dt>"We couldn't connect to your AI provider"</dt>
                 <dd>The key is wrong, was deleted, or was copied incompletely. Create a new key on the provider's site and use Update Key above.</dd>
+              </div>
+              <div>
+                <dt>"Please enter your API key again"</dt>
+                <dd>Your saved key could no longer be used (it expired, or the LifeOS AI service was reconfigured). The key itself may be fine: paste it again with Update Key.</dd>
+              </div>
+              <div>
+                <dt>AI works on the computer but not in the Android app</dt>
+                <dd>
+                  The app can't use the website's address: it needs the API-only LifeOS AI site and your access code.
+                  Open Backend access above, enter the address (for example <code>lifeos-api.netlify.app</code>) and the
+                  access code, then tap Check connection — it names the exact step that fails (address, DNS, certificate,
+                  password-protected site, server setup, access code or provider key).
+                </dd>
+              </div>
+              <div>
+                <dt>"That key is for a different provider"</dt>
+                <dd>OpenAI keys start with <code>sk-</code>, Anthropic keys with <code>sk-ant-</code> and Gemini keys with <code>AIza</code>. Add the key under the matching provider.</dd>
+              </div>
+              <div>
+                <dt>Pasting a key</dt>
+                <dd>LifeOS removes what copying often adds (spaces, quotes, invisible characters, "Bearer " or <code>NAME=</code>). If a key still fails, copy it again from the provider's site; a key shown only once can't be copied later, so create a new one.</dd>
               </div>
               <div>
                 <dt>"AI usage unavailable"</dt>

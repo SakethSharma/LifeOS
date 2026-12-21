@@ -64,6 +64,11 @@ export class LayoutComponent {
       route: "/transactions",
     },
     {
+      label: "Trips",
+      icon: "trips",
+      route: "/trips",
+    },
+    {
       label: "AI Insights",
       icon: "ai",
       route: "/ai-insights",
@@ -97,14 +102,14 @@ export class LayoutComponent {
       route: "/transactions",
     },
     {
+      label: "Trips",
+      icon: "trips",
+      route: "/trips",
+    },
+    {
       label: "AI",
       icon: "ai",
       route: "/ai-insights",
-    },
-    {
-      label: "Settings",
-      icon: "settings",
-      route: "/settings",
     },
   ];
 
@@ -184,6 +189,9 @@ export class LayoutComponent {
 
       transactions:
         '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+
+      trips:
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="3" y1="13" x2="21" y2="13"/></svg>',
 
       info: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
       ai: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v1.5a3 3 0 0 0 3 3 3 3 0 0 0 3-3V5a3 3 0 0 0-3-3z"/><path d="M12 14.5a3 3 0 0 0-3 3V19a3 3 0 0 0 6 0v-1.5a3 3 0 0 0-3-3z"/><path d="M5 8a3 3 0 0 0 0 6h1.5a3 3 0 0 0 0-6H5z"/><path d="M17.5 8a3 3 0 0 0 0 6H19a3 3 0 0 0 0-6h-1.5z"/></svg>',

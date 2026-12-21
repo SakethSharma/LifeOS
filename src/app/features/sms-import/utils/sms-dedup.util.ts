@@ -28,6 +28,18 @@ export function messageKey(sms: RawSms): string {
   return `m:${stableHash(`${(sms.address ?? '').trim().toUpperCase()}|${sms.date}|${(sms.body ?? '').replace(/\s+/g, ' ').trim()}`)}`;
 }
 
+/**
+ * Same sender and same text, ignoring when it arrived: a bank re-sending the
+ * identical notification. Used together with the receive time (within
+ * CONTENT_DUPLICATE_WINDOW_MS) so a genuinely repeated payment days apart —
+ * which would carry a different date or reference anyway — isn't merged.
+ */
+export function contentKey(sms: RawSms): string {
+  return `c:${stableHash(`${(sms.address ?? '').trim().toUpperCase()}|${(sms.body ?? '').replace(/\s+/g, ' ').trim()}`)}`;
+}
+
+export const CONTENT_DUPLICATE_WINDOW_MS = 2 * 86_400_000;
+
 export function importKey(candidate: SmsTransactionCandidate, sms: RawSms): string {
   if (candidate.reference) {
     return `sms:ref:${candidate.kind}:${candidate.reference}`;

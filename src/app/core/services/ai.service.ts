@@ -1,5 +1,5 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type {
   AiChatTurn,
   AiContentBlock,
@@ -11,7 +11,13 @@ import type {
   AiProviderId,
 } from '../ai/ai-contract';
 import { AiBackendClient } from '../ai/ai-backend-client';
-import { nativeBackendBaseUrl } from '../ai/ai-backend.config';
+import type { AiRequestLogEntry } from '../ai/ai-backend-client';
+import { AiBackendEndpointStore, resolveBackend } from '../ai/ai-backend-endpoint';
+import type { ResolvedBackend } from '../ai/ai-backend-endpoint';
+import { diagnoseAiConnection } from '../ai/ai-diagnostics';
+import type { Diagnosis, NativeHttpResponse } from '../ai/ai-diagnostics';
+import { OLLAMA_PROVIDER } from '../ai/ai-contract';
+import { AiBackendAccessStore } from '../ai/ai-backend-access';
 import { AiConnectionStorage } from '../ai/ai-connection-storage';
 import { AiConnectionManager } from '../ai/ai-connection-manager';
 import type { AiConnectionsState, ModelListResult, ProviderConnectionView, SaveKeyResult } from '../ai/ai-connection-manager';
@@ -34,13 +40,27 @@ export interface AiConnectionStatus {
 @Injectable({ providedIn: 'root' })
 export class AiService {
   private readonly stateSignal = signal<AiConnectionsState>({ active: null, providers: {}, busy: {} });
+  private readonly isNativeApp = Capacitor.isNativePlatform();
+  private readonly endpointStore = new AiBackendEndpointStore(safeLocalStorage());
+  private readonly backendAccess = new AiBackendAccessStore(safeLocalStorage());
+
+  /** Where AI requests go: same origin (web), or the address on this phone / in this build (Android). */
+  readonly backend = signal<ResolvedBackend>(resolveBackend(this.isNativeApp, this.endpointStore.get()));
+  /** Last AI requests (route, host, status, outcome, duration only) for diagnostics. */
+  readonly requestLog = signal<AiRequestLogEntry[]>([]);
 
   private readonly manager = new AiConnectionManager(
     new AiConnectionStorage(safeLocalStorage()),
     new AiBackendClient({
-      baseUrl: resolveBackendBaseUrl(),
+      baseUrl: () => this.backend().baseUrl,
       fetch: (input, init) => fetch(input, init),
       isOnline: () => isNavigatorOnline(),
+      accessCode: () => this.backendAccess.get(),
+      onRequestLog: (entry) => {
+        this.requestLog.update((log) => [entry, ...log].slice(0, 20));
+        // Sanitized: route, host, status, outcome code, duration. Never headers or bodies.
+        if (entry.outcome !== 'ok') console.info('[lifeos-ai] request', entry);
+      },
     }),
     (state) => this.stateSignal.set(state),
     undefined,
@@ -82,6 +102,10 @@ export class AiService {
 
   readonly online = signal(isNavigatorOnline());
 
+  /** The Android app talks to an explicit backend (normally the API-only site, which needs the owner access code). */
+  readonly usesBackendAccessCode = this.isNativeApp;
+  readonly hasBackendAccessCode = signal(this.backendAccess.has());
+
   constructor() {
     this.stateSignal.set(this.manager.state);
 
@@ -93,6 +117,52 @@ export class AiService {
     inject(DestroyRef).onDestroy(() => {
       window.removeEventListener('online', update);
       window.removeEventListener('offline', update);
+    });
+  }
+
+  /** Saves the access code on this device only. False when it isn't a well-formed code. */
+  saveBackendAccessCode(code: string): boolean {
+    const saved = this.usesBackendAccessCode && this.backendAccess.set(code);
+    this.hasBackendAccessCode.set(this.backendAccess.has());
+    return saved;
+  }
+
+  clearBackendAccessCode(): void {
+    this.backendAccess.clear();
+    this.hasBackendAccessCode.set(false);
+  }
+
+  /** Android: saves the AI service address on this phone. Returns the normalized origin, or null if invalid. */
+  saveBackendUrl(input: string): string | null {
+    if (!this.isNativeApp) return null;
+    const saved = this.endpointStore.set(input);
+    this.backend.set(resolveBackend(this.isNativeApp, this.endpointStore.get()));
+    return saved;
+  }
+
+  /** Android: forgets the address entered on this phone (the build's address, if any, applies again). */
+  clearBackendUrl(): void {
+    this.endpointStore.clear();
+    this.backend.set(resolveBackend(this.isNativeApp, null));
+  }
+
+  /**
+   * "Check connection": finds the first failing step between this device and
+   * the AI provider. Sends no key, credential, prompt or financial data.
+   */
+  diagnose(): Promise<Diagnosis> {
+    const active = this.activeProvider();
+    return diagnoseAiConnection({
+      isNative: this.isNativeApp,
+      baseUrl: this.backend().baseUrl,
+      isOnline: () => isNavigatorOnline(),
+      accessCode: this.backendAccess.get(),
+      fetch: (input, init) => fetch(input, init),
+      ...(this.isNativeApp ? { nativeGet } : {}),
+      testProvider: async () => {
+        if (!active || active === OLLAMA_PROVIDER) return 'none';
+        return (await this.manager.testProvider(active)) ?? 'ok';
+      },
     });
   }
 
@@ -180,12 +250,11 @@ export class AiService {
   }
 }
 
-function resolveBackendBaseUrl(): string | null {
-  if (!Capacitor.isNativePlatform()) {
-    return '';
-  }
-
-  return nativeBackendBaseUrl();
+/** Native HTTP (Android): bypasses CORS and reports real network errors (DNS, TLS, timeout). Diagnostics only. */
+async function nativeGet(url: string, headers: Record<string, string>): Promise<NativeHttpResponse> {
+  const res = await CapacitorHttp.get({ url, headers, connectTimeout: 12_000, readTimeout: 12_000, responseType: 'text' });
+  const contentType = Object.entries(res.headers ?? {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
+  return { status: res.status, data: res.data, contentType: String(contentType) };
 }
 
 function isNavigatorOnline(): boolean {

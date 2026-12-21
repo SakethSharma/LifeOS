@@ -1,0 +1,104 @@
+.datetime-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+}
+
+.date-group {
+  flex: 1 1 10.5rem;
+  min-width: 0;
+}
+
+.time-group {
+  flex: 0 0 8.5rem;
+  min-width: 0;
+}
+
+.type-toggle {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.type-btn {
+  flex: 1;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.type-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-contrast);
+}
+
+/* Grows with its text and can also be dragged taller. */
+.description-input {
+  min-height: 40px;
+  max-height: 40vh;
+  line-height: 1.4;
+  resize: vertical;
+  field-sizing: content;
+}
+
+.field-hint {
+  margin: -0.25rem 0 0.75rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.toggle-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 36px;
+  margin-bottom: 0.5rem;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.toggle-line input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+
+.trip-box {
+  margin: 0.25rem 0 0.5rem;
+  padding: 0.75rem 0.875rem 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+
+  legend {
+    padding: 0 0.375rem;
+    margin: 0;
+  }
+
+  .field-hint {
+    margin: 0 0 0.5rem;
+  }
+
+  app-select {
+    display: block;
+    margin-bottom: 0.75rem;
+  }
+}
+
+.trip-box-alert {
+  border-color: var(--warning);
+}
+
+.trip-field {
+  margin-bottom: 0.75rem;
+}

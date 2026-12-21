@@ -9,15 +9,40 @@ import type {
   AiProviderId,
   AiTestSuccess,
 } from './ai-contract';
-import { AI_CREDENTIAL_HEADER, isAiErrorCode } from './ai-contract';
+import { AI_ACCESS_HEADER, AI_CREDENTIAL_HEADER, isAiErrorCode, isWellFormedAccessCode } from './ai-contract';
 import { AiRequestError, abortCode, requestSignal } from './ai-errors';
 
+/**
+ * One finished request, for the connection diagnostics: route, host, status,
+ * outcome code and duration. Never headers, bodies, keys, codes or prompts.
+ */
+export interface AiRequestLogEntry {
+  at: number;
+  route: string;
+  /** Host only ("lifeos-api.netlify.app"), or "same-origin". */
+  host: string;
+  status: number | null;
+  outcome: 'ok' | AiErrorCode;
+  ms: number;
+}
+
 export interface AiBackendClientOptions {
-  /** '' = same origin (the deployed PWA). null = this build has no AI backend configured. */
-  baseUrl: string | null;
+  /**
+   * '' = same origin (the deployed PWA). null = no AI backend configured.
+   * A function is read on every request, so an address entered on the phone
+   * takes effect immediately.
+   */
+  baseUrl: string | null | (() => string | null);
   fetch: typeof fetch;
   isOnline: () => boolean;
   timeoutMs?: number;
+  /**
+   * Owner access code for the API-only backend (Android app). Sent only when
+   * `baseUrl` is an explicit https:// backend — never same-origin, never to Ollama.
+   */
+  accessCode?: () => string | null;
+  /** Sanitized per-request log (see AiRequestLogEntry). */
+  onRequestLog?: (entry: AiRequestLogEntry) => void;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -63,11 +88,46 @@ export class AiBackendClient {
       throw new AiRequestError('CANCELLED');
     }
 
-    const { baseUrl } = this.options;
+    const baseUrl = typeof this.options.baseUrl === 'function' ? this.options.baseUrl() : this.options.baseUrl;
 
     if (baseUrl === null) {
+      this.log(path, '', null, 'BACKEND_UNAVAILABLE', Date.now());
       throw new AiRequestError('BACKEND_UNAVAILABLE');
     }
+
+    const started = Date.now();
+    try {
+      const result = await this.send<T>(baseUrl, path, body, credential, cancel);
+      this.log(path, baseUrl, 200, 'ok', started);
+      return result;
+    } catch (err) {
+      if (err instanceof AiRequestError) {
+        this.log(path, baseUrl, err.status ?? null, err.code, started);
+      }
+      throw err;
+    }
+  }
+
+  private log(route: string, baseUrl: string, status: number | null, outcome: AiRequestLogEntry['outcome'], started: number): void {
+    if (!this.options.onRequestLog) return;
+    let host = 'same-origin';
+    if (baseUrl) {
+      try {
+        host = new URL(baseUrl).host;
+      } catch {
+        host = 'invalid';
+      }
+    }
+    this.options.onRequestLog({ at: Date.now(), route, host, status, outcome, ms: Date.now() - started });
+  }
+
+  private async send<T extends { success: true }>(
+    baseUrl: string,
+    path: string,
+    body: unknown,
+    credential: string | null,
+    cancel?: AbortSignal,
+  ): Promise<T> {
 
     if (!this.options.isOnline()) {
       throw new AiRequestError('OFFLINE');
@@ -77,6 +137,12 @@ export class AiBackendClient {
 
     if (credential) {
       headers[AI_CREDENTIAL_HEADER] = credential;
+    }
+
+    const accessCode = baseUrl.startsWith('https://') ? this.options.accessCode?.() : null;
+
+    if (isWellFormedAccessCode(accessCode)) {
+      headers[AI_ACCESS_HEADER] = accessCode;
     }
 
     let response: Response;
@@ -113,11 +179,11 @@ export class AiBackendClient {
 
       if (payload.success === false) {
         const code: unknown = payload.errorCode;
-        throw new AiRequestError(isAiErrorCode(code) ? code : 'UNKNOWN_ERROR');
+        throw withStatus(new AiRequestError(isAiErrorCode(code) ? code : 'UNKNOWN_ERROR'), response.status);
       }
     }
 
-    throw new AiRequestError(statusFallback(response.status));
+    throw withStatus(new AiRequestError(statusFallback(response.status)), response.status);
   }
 }
 
@@ -127,10 +193,20 @@ export class AiBackendClient {
  *  - 404/405 with no LifeOS body: the route doesn't exist there (e.g. a plain
  *    static file server rejecting the POST), so the AI backend isn't running.
  *  - 2xx without LifeOS JSON: a page (index.html) was served for an API call.
+ *  - 429 without LifeOS JSON: Netlify's own rate limit on the AI routes.
  * Real backend errors — including its own JSON 405 — never reach this.
  */
+function withStatus(err: AiRequestError, status: number): AiRequestError {
+  err.status = status;
+  return err;
+}
+
 function statusFallback(status: number): AiErrorCode {
   if (status === 504 || status === 408) return 'TIMEOUT';
+  if (status === 429) return 'RATE_LIMITED';
+  // 401 without LifeOS JSON: a login in front of the function (Netlify site
+  // password protection, basic auth). An unexplained 403 stays UNKNOWN_ERROR.
+  if (status === 401) return 'BACKEND_PROTECTED';
   if (status === 404 || status === 405 || (status >= 200 && status < 300)) return 'BACKEND_NOT_RUNNING';
   if (status >= 500) return 'SERVER_ERROR';
   return 'UNKNOWN_ERROR';

@@ -10,6 +10,10 @@
  *      valid amount that isn't a balance or limit.
  *   3. It's imported automatically only when it's also tied to an account,
  *      card or UPI/bank reference; otherwise it goes to review.
+ *
+ * Messages from personal phone numbers are never treated as transactions:
+ * Indian banks, card issuers and UPI apps send from registered sender ids
+ * (e.g. "VM-HDFCBK") or short codes, so a "+91…" sender is a conversation.
  */
 import type {
   RawSms,
@@ -18,6 +22,7 @@ import type {
   SmsSkipReason,
   SmsTransactionCandidate,
   SmsTransactionKind,
+  SmsTransactionMode,
 } from '../models/sms-import.model';
 
 const MAX_AMOUNT = 1_000_000_000;
@@ -27,7 +32,7 @@ const MAX_AMOUNT = 1_000_000_000;
 /** An actual one-time code being delivered (not a "never share your OTP" footer). */
 const OTP_PATTERNS = [
   /\b(otp|one[\s-]?time[\s-]?pass(word|code)?|verification code|security code|auth(entication)? code)\b[^.\d]{0,40}?\b\d{4,8}\b/i,
-  /\b\d{4,8}\b[^.]{0,30}\b(is|as) (your|the) (otp|one[\s-]?time[\s-]?pass(word|code)?|verification code)\b/i,
+  /\b\d{4,8}\b[^.]{0,30}\b(is|as) (your|the) (?:[a-z-]+ )?(otp|one[\s-]?time[\s-]?pass(word|code)?|verification code)\b/i,
 ];
 
 const FAILED = /\b(failed|failure|declined|unsuccessful|was not successful|could not be (processed|completed)|not processed|rejected|insufficient (funds|balance)|has been cancelled|is cancelled|txn cancelled)\b/i;
@@ -66,6 +71,7 @@ export function classifySms(sms: RawSms): SmsClassification {
   const body = normalizeWhitespace(sms.body ?? '');
 
   if (!body) return ignored('not_financial');
+  if (isPersonalSender(sms.address)) return ignored('personal_sender');
 
   // 1. Exclusions — checked before anything that looks like a transaction.
   if (OTP_PATTERNS.some((p) => p.test(body))) return ignored('otp');
@@ -107,6 +113,10 @@ export function classifySms(sms: RawSms): SmsClassification {
     amount: amounts.values[0],
     date: date.date,
     ...(date.time ? { time: date.time } : {}),
+    timeSource: date.source,
+    ...(Number.isFinite(sms.date) && sms.date > 0 ? { receivedAt: sms.date } : {}),
+    ...optional('mode', transactionMode(body)),
+    ...optional('bank', bankName(body, sms.address)),
     ...optional('accountSuffix', accountSuffix(body)),
     ...optional('counterparty', counterparty(body, kind)),
     ...optional('paymentMethod', paymentMethod(body)),
@@ -189,23 +199,54 @@ export function parseAmount(text: string): number | null {
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**
- * The transaction date: the date written in the message when it's plausible
- * (within 45 days before, and not after, the receive time), otherwise the
- * phone's receive date. Time comes from the receive time.
+ * The transaction date and time.
+ *  - Date: the date written in the message when it's plausible (within 45
+ *    days before, and not after, the receive time); otherwise the phone's
+ *    receive date.
+ *  - Time: the time written in the message when there is one (and it isn't
+ *    after the receive time); otherwise the receive time when the message is
+ *    from the same day; otherwise none.
+ * `source` says whether the date came from the message or the receive time.
+ * The receive time itself is always kept separately on the candidate.
  */
-export function transactionDateTime(body: string, receivedAt: number): { date: string; time?: string } | null {
+export function transactionDateTime(
+  body: string,
+  receivedAt: number,
+): { date: string; time?: string; source: 'message' | 'received' } | null {
   const received = Number.isFinite(receivedAt) && receivedAt > 0 ? new Date(receivedAt) : null;
   const stated = statedDate(body);
+  const statedClock = statedTime(body);
 
   if (stated && received) {
     const diffDays = (startOfDay(received).getTime() - stated.getTime()) / 86_400_000;
     if (diffDays >= 0 && diffDays <= 45) {
-      return { date: ymd(stated), ...(diffDays === 0 ? { time: hm(received) } : {}) };
+      const sameDay = diffDays === 0;
+      const clockOk = statedClock && (!sameDay || statedClock <= hm(received));
+      const time = clockOk ? statedClock : sameDay ? hm(received) : undefined;
+      return { date: ymd(stated), ...(time ? { time } : {}), source: 'message' };
     }
   }
 
-  if (received) return { date: ymd(received), time: hm(received) };
-  return stated ? { date: ymd(stated) } : null;
+  if (received) {
+    const time = statedClock && statedClock <= hm(received) ? statedClock : hm(received);
+    return { date: ymd(received), time, source: 'received' };
+  }
+  return stated ? { date: ymd(stated), ...(statedClock ? { time: statedClock } : {}), source: 'message' } : null;
+}
+
+/** "14:32", "14:32:10", "2:05 PM", "2026-12-20:14:31:10" → "HH:mm". */
+export function statedTime(body: string): string | undefined {
+  const text = body.replace(/(\d{4}-\d{2}-\d{2}):(?=\d)/g, '$1 ');
+  const m = /(?<![\d.\-/:])([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?:\s*(am|pm|a\.m\.|p\.m\.))?(?![\d:])/i.exec(text);
+  if (!m) return undefined;
+
+  let hours = Number(m[1]);
+  const meridiem = m[3]?.toLowerCase().replace(/\./g, '');
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return undefined;
+    hours = (hours % 12) + (meridiem === 'pm' ? 12 : 0);
+  }
+  return `${String(hours).padStart(2, '0')}:${m[2]}`;
 }
 
 function statedDate(body: string): Date | null {
@@ -263,20 +304,79 @@ function reference(body: string): string | undefined {
   return m && /\d{6,}/.test(m[1]) ? m[1].toUpperCase() : undefined;
 }
 
+function transactionMode(body: string): SmsTransactionMode | undefined {
+  if (/\batm\b|cash withdrawal/i.test(body)) return 'ATM';
+  if (/credit card|\bcc\b/i.test(body)) return 'Credit Card';
+  if (/debit card/i.test(body)) return 'Debit Card';
+  if (/\bupi\b|\bvpa\b|@[a-z]{2,}\b/i.test(body)) return 'UPI';
+  if (/\bimps\b/i.test(body)) return 'IMPS';
+  if (/\bneft\b/i.test(body)) return 'NEFT';
+  if (/\brtgs\b/i.test(body)) return 'RTGS';
+  if (/net ?banking|\binb\b/i.test(body)) return 'Net Banking';
+  return undefined;
+}
+
+/** Sender-id fragments and in-text names → bank / issuer. Only names, never account data. */
+const BANKS: { sender: RegExp; text: RegExp; name: string }[] = [
+  { sender: /HDFC/, text: /\bhdfc\b/i, name: 'HDFC Bank' },
+  { sender: /ICICI/, text: /\bicici\b/i, name: 'ICICI Bank' },
+  { sender: /SBI/, text: /\bsbi\b|state bank of india/i, name: 'SBI' },
+  { sender: /AXIS/, text: /\baxis bank\b/i, name: 'Axis Bank' },
+  { sender: /KOTAK/, text: /\bkotak\b/i, name: 'Kotak Bank' },
+  { sender: /YESB/, text: /\byes bank\b/i, name: 'Yes Bank' },
+  { sender: /IDFC/, text: /\bidfc\b/i, name: 'IDFC FIRST Bank' },
+  { sender: /INDUS/, text: /\bindusind\b/i, name: 'IndusInd Bank' },
+  { sender: /PNB/, text: /\bpnb\b|punjab national/i, name: 'PNB' },
+  { sender: /^BOB|BARODA/, text: /bank of baroda/i, name: 'Bank of Baroda' },
+  { sender: /CANB|CANARA/, text: /\bcanara\b/i, name: 'Canara Bank' },
+  { sender: /UNION|UBOI/, text: /union bank/i, name: 'Union Bank' },
+  { sender: /IDBI/, text: /\bidbi\b/i, name: 'IDBI Bank' },
+  { sender: /FEDB|FEDERAL/, text: /federal bank/i, name: 'Federal Bank' },
+  { sender: /AUBANK|AUSFB/, text: /\bau (small finance )?bank\b/i, name: 'AU Bank' },
+  { sender: /RBL/, text: /\brbl\b/i, name: 'RBL Bank' },
+  { sender: /INDBNK|INDIAN/, text: /\bindian bank\b/i, name: 'Indian Bank' },
+  { sender: /BOIIND/, text: /bank of india/i, name: 'Bank of India' },
+  { sender: /SCBANK|STANCH/, text: /standard chartered/i, name: 'Standard Chartered' },
+  { sender: /HSBC/, text: /\bhsbc\b/i, name: 'HSBC' },
+  { sender: /CITI/, text: /\bciti(bank)?\b/i, name: 'Citibank' },
+  { sender: /AMEX/, text: /american express|\bamex\b/i, name: 'American Express' },
+  { sender: /PAYTM/, text: /paytm payments bank/i, name: 'Paytm Payments Bank' },
+  { sender: /AIRBNK|AIRTEL/, text: /airtel payments bank/i, name: 'Airtel Payments Bank' },
+];
+
+function bankName(body: string, address: string): string | undefined {
+  const label = senderLabel(address);
+  if (label) {
+    const bySender = BANKS.find((b) => b.sender.test(label));
+    if (bySender) return bySender.name;
+  }
+  return BANKS.find((b) => b.text.test(body))?.name;
+}
+
+/**
+ * A personal phone number (10+ digits, optionally with + / spaces / dashes).
+ * Registered sender ids ("VM-HDFCBK") and short codes ("57575") are not.
+ */
+export function isPersonalSender(address: string | undefined): boolean {
+  const compact = (address ?? '').replace(/[\s()-]/g, '');
+  return /^\+?\d{10,15}$/.test(compact);
+}
+
 const COUNTERPARTY_STOP = /^(your|a\/?c|ac|acct|account|card|the|on|you|rs|inr|bank)\b/i;
 
 function counterparty(body: string, kind: SmsTransactionKind): string | undefined {
   const lead = kind === 'debit' ? '(?:to|at|towards|paid to|for)' : '(?:from|by)';
   const re = new RegExp(
     `\\b${lead}\\s+(?:(?:neft|imps|rtgs|upi)\\s+(?:from\\s+|by\\s+)?)?(?:vpa\\s+|merchant\\s+)?([A-Za-z0-9][A-Za-z0-9 .&'@_-]{1,40}?)(?=\\s+(?:on|ref|upi|via|thru|through|using|avl|is|was|for|dated|at|-)\\b|[.(;,]|$)`,
-    'i',
+    'gi',
   );
-  const m = re.exec(body);
-  if (!m) return undefined;
-
-  const name = m[1].trim().replace(/[.\s]+$/, '');
-  if (!name || COUNTERPARTY_STOP.test(name) || /^\d+$/.test(name) || /^x+\d+$/i.test(name)) return undefined;
-  return name.slice(0, 40);
+  // The first plausible name: "debited for INR 5,000 … by IMPS to Rahul" skips "INR 5,000".
+  for (let m = re.exec(body); m !== null; m = re.exec(body)) {
+    const name = m[1].trim().replace(/[.\s]+$/, '');
+    if (!name || COUNTERPARTY_STOP.test(name) || /^\d+$/.test(name) || /^x+\d+$/i.test(name)) continue;
+    return name.slice(0, 40);
+  }
+  return undefined;
 }
 
 function senderLabel(address: string): string | undefined {

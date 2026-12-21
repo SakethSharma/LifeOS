@@ -8,7 +8,7 @@ import type {
   AiProviderChoice,
   AiProviderId,
 } from './ai-contract';
-import { AI_PROVIDER_IDS, OLLAMA_PROVIDER, isValidModelId } from './ai-contract';
+import { AI_PROVIDER_IDS, OLLAMA_PROVIDER, detectKeyProvider, isValidModelId, normalizeApiKeyInput } from './ai-contract';
 import type { AiBackendClient } from './ai-backend-client';
 import type {
   AiConnectionStorage,
@@ -58,7 +58,7 @@ export interface SaveKeyResult {
 }
 
 /** Errors that mean the saved key itself is wrong (as opposed to billing, limits, outages). */
-const KEY_REJECTED: AiErrorCode[] = ['INVALID_KEY'];
+const KEY_REJECTED: AiErrorCode[] = ['INVALID_KEY', 'CREDENTIAL_EXPIRED'];
 
 /**
  * All AI provider connections on this device, and the one in use. Framework
@@ -103,14 +103,22 @@ export class AiConnectionManager {
 
   /** Verifies and saves a key for one provider. A rejected key is never saved, and an existing key stays untouched. */
   async saveKey(provider: AiProviderId, apiKey: string): Promise<SaveKeyResult> {
-    if (!apiKey.trim()) {
+    const key = normalizeApiKeyInput(apiKey);
+
+    if (!key) {
       return { errorCode: 'NOT_CONFIGURED', verified: false };
+    }
+
+    // Catch the most common mix-up locally, before the key leaves the device.
+    const looksLike = detectKeyProvider(key);
+    if (looksLike && looksLike !== provider) {
+      return { errorCode: 'KEY_PROVIDER_MISMATCH', verified: false };
     }
 
     this.setBusy(provider, true);
 
     try {
-      const result = await this.client.connect({ provider, apiKey: apiKey.trim() });
+      const result = await this.client.connect({ provider, apiKey: key });
 
       // The backend answers for the provider it was asked about; anything else is refused.
       if (result.provider !== provider) {

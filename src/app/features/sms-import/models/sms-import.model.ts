@@ -27,14 +27,37 @@ export type SmsTransactionKind = 'debit' | 'credit' | 'refund';
 /** Payment methods the parser can name with certainty (subset of PAYMENT_METHODS). */
 export type SmsPaymentMethod = 'UPI' | 'Credit Card' | 'Debit Card' | 'Bank Transfer';
 
+/**
+ * How the money moved, as precisely as the message says. Finer than
+ * SmsPaymentMethod (which must be one of the app's payment methods).
+ */
+export type SmsTransactionMode =
+  | 'UPI'
+  | 'IMPS'
+  | 'NEFT'
+  | 'RTGS'
+  | 'Debit Card'
+  | 'Credit Card'
+  | 'ATM'
+  | 'Net Banking'
+  | 'Bank Transfer';
+
 /** Structured fields extracted from one message. No raw text. */
 export interface SmsTransactionCandidate {
   kind: SmsTransactionKind;
   amount: number;
   /** Local date "YYYY-MM-DD". */
   date: string;
-  /** Local time "HH:mm", from the phone's receive time. */
+  /** Local time "HH:mm": the time written in the message, else the phone's receive time. */
   time?: string;
+  /** Where date/time came from: the message text, or the phone's receive time (fallback). */
+  timeSource?: 'message' | 'received';
+  /** When the phone received the SMS (epoch ms) — kept even when the text states another time. */
+  receivedAt?: number;
+  /** UPI / IMPS / NEFT / card …, when stated. */
+  mode?: SmsTransactionMode;
+  /** Bank or card issuer, from the message or the sender id (e.g. "HDFC Bank"). */
+  bank?: string;
   /** Last 4 digits of the account/card, when stated. */
   accountSuffix?: string;
   counterparty?: string;
@@ -59,7 +82,9 @@ export type SmsSkipReason =
   | 'no_transaction'
   | 'invalid_amount'
   | 'no_date'
-  | 'not_financial';
+  | 'not_financial'
+  /** Sent from a personal phone number: banks use registered sender ids, so this is a conversation. */
+  | 'personal_sender';
 
 export type SmsReviewReason =
   | 'ambiguous_direction'
@@ -87,7 +112,27 @@ export interface SmsImportState {
   lastScanAttemptAt: number | null;
   lastScanStatus: SmsScanStatus;
   lastScanSummary: SmsScanSummary | null;
+  /**
+   * Epoch ms when the user accepted the in-app SMS disclosure (affirmative tap),
+   * and which version of the text they accepted. Permission is never requested
+   * without it.
+   */
+  consentAt?: number | null;
+  consentVersion?: number;
+  /** User tapped "Not now" on the disclosure prompt shown on Home. */
+  promptDismissedAt?: number | null;
+  /** Running totals across all successful scans (reset with the import data). */
+  totals?: SmsImportTotals;
 }
+
+export interface SmsImportTotals {
+  imported: number;
+  ignored: number;
+  duplicates: number;
+}
+
+/** Bump when the disclosure text changes materially: users are asked again. */
+export const SMS_DISCLOSURE_VERSION = 1;
 
 export type SmsScanStatus = 'never' | 'success' | 'failed' | 'permission_denied' | 'unavailable';
 
@@ -98,6 +143,8 @@ export interface SmsScanSummary {
   ignored: number;
   duplicates: number;
   awaitingReview: number;
+  /** Imported during overlapping active trips — left untagged for the user to choose. */
+  tripAmbiguous?: number;
 }
 
 export function defaultSmsImportState(): SmsImportState {
@@ -111,6 +158,10 @@ export function defaultSmsImportState(): SmsImportState {
     lastScanAttemptAt: null,
     lastScanStatus: 'never',
     lastScanSummary: null,
+    consentAt: null,
+    consentVersion: 0,
+    promptDismissedAt: null,
+    totals: { imported: 0, ignored: 0, duplicates: 0 },
   };
 }
 
@@ -127,6 +178,11 @@ export interface SmsMessageRecord {
   /** Only for items awaiting review: the extracted fields (never the raw text). */
   candidate?: SmsTransactionCandidate;
   reviewReason?: SmsReviewReason;
+  /**
+   * One-way hash of sender + text WITHOUT the receive time, so a bank that
+   * re-sends the identical notification is recognised as the same message.
+   */
+  contentKey?: string;
   updatedAt: number;
 }
 

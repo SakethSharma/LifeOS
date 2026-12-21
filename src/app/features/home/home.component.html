@@ -2,16 +2,7 @@
   <!-- Brand -->
   <header class="brand">
     <div class="brand-icon" aria-hidden="true">
-      <svg
-        width="40"
-        height="40"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M3 3v18h18" />
         <path d="M7 16l4-6 4 3 5-8" />
       </svg>
@@ -19,13 +10,12 @@
 
     <div class="brand-text">
       <div class="brand-name">LifeOS</div>
-
-      <p class="brand-desc">
-        Your private personal finance dashboard. Track income and expenses,
-        understand your spending, and plan loans, all stored on your device.
-      </p>
+      <p class="brand-desc" title="Know where your money goes, privately.">Know where your money goes, privately.</p>
     </div>
   </header>
+
+  <!-- SMS import offer (SMS-enabled Android build only, until answered) -->
+  <app-sms-setup-prompt />
 
   <!-- Hero -->
   <section class="hero">
@@ -50,85 +40,127 @@
     <div class="hero-visual">
       <div class="preview-card">
         <div class="preview-header">
-          <div class="preview-title">Monthly Overview</div>
-
+          <h2 class="preview-title">Monthly Overview</h2>
           <div class="preview-badge">{{ monthLabel }}</div>
         </div>
 
         <div class="preview-stats">
           <div class="preview-stat">
             <div class="preview-stat-label">Income</div>
-
-            <div class="preview-stat-value text-income">
-              {{ summary().totalIncome | currencyFormat: symbol() }}
-            </div>
+            <div class="preview-stat-value text-income">{{ summary().totalIncome | currencyFormat: symbol() }}</div>
           </div>
-
           <div class="preview-stat">
             <div class="preview-stat-label">Expenses</div>
-
-            <div class="preview-stat-value text-expense">
-              {{ summary().totalExpenses | currencyFormat: symbol() }}
-            </div>
+            <div class="preview-stat-value text-expense">{{ summary().totalExpenses | currencyFormat: symbol() }}</div>
           </div>
-
           <div class="preview-stat">
             <div class="preview-stat-label">Savings</div>
-
-            <div
-              class="preview-stat-value"
-              [class.text-success]="summary().netBalance >= 0"
-              [class.text-error]="summary().netBalance < 0"
-            >
+            <div class="preview-stat-value" [class.text-success]="summary().netBalance >= 0" [class.text-error]="summary().netBalance < 0">
               {{ summary().netBalance | currencyFormat: symbol() }}
             </div>
           </div>
         </div>
 
-        <div class="preview-chart">
-          <div class="bar-group">
-            @for (bar of monthlyBars().income; track bar.label) {
-              <div
-                class="bar bar-income"
-                [style.height.%]="bar.height"
-                [title]="bar.label + ' income'"
-              ></div>
-            }
-          </div>
+        @if (hasSpendChart()) {
+          <figure class="spend-chart">
+            <figcaption class="spend-caption">
+              <span>Spending so far</span>
+              @if (spendChange(); as change) {
+                <span class="spend-change">{{ change > 0 ? "+" : "" }}{{ change }}% vs same day last month</span>
+              }
+            </figcaption>
+            <svg [attr.viewBox]="'0 0 ' + chartWidth + ' ' + chartHeight" preserveAspectRatio="none" class="spend-svg" role="img" [attr.aria-label]="spendChartLabel()">
+              <path [attr.d]="previousPath()" class="line-previous" vector-effect="non-scaling-stroke" />
+              <path [attr.d]="currentPath()" class="line-current" vector-effect="non-scaling-stroke" />
+            </svg>
+            <ul class="spend-legend" role="list">
+              <li><span class="key key-current" aria-hidden="true"></span>This month {{ (spend().current.at(-1) ?? 0) | currencyFormat: symbol() }}</li>
+              <li><span class="key key-previous" aria-hidden="true"></span>Last month, same day {{ spend().previousAtSameDay | currencyFormat: symbol() }}</li>
+            </ul>
+          </figure>
+        }
 
-          <div class="bar-group">
-            @for (bar of monthlyBars().expenses; track bar.label) {
-              <div
-                class="bar bar-expense"
-                [style.height.%]="bar.height"
-                [title]="bar.label + ' expenses'"
-              ></div>
-            }
-          </div>
+        <!-- Total balance (all time) -->
+        <div class="total-balance">
+          <span class="total-label">Total Balance</span>
+          <span class="total-value" [class.text-error]="totalBalance() < 0">{{ totalBalance() | currencyFormat: symbol() }}</span>
+          <span class="total-hint">All income minus all expenses</span>
+        </div>
+
+        <!-- Monthly spending analysis (collapsed by default) -->
+        <div class="analysis">
+          <button type="button" class="analysis-toggle" (click)="toggleAnalysis()" [attr.aria-expanded]="analysisOpen()" aria-controls="home-analysis">
+            <span>Monthly spending analysis</span>
+            <svg class="chev" [class.open]="analysisOpen()" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+          </button>
+
+          @if (analysisOpen()) {
+            <div class="analysis-body" id="home-analysis">
+              @if (!hasAnalysis()) {
+                <p class="analysis-empty">Add this month's transactions to see an analysis.</p>
+              } @else {
+                @let local = monthly().local;
+                <ul class="analysis-list">
+                  @for (o of local.observations; track $index) { <li>{{ o }}</li> }
+                </ul>
+                @if (local.unusual.length) {
+                  <h3 class="analysis-sub">Stands out</h3>
+                  <ul class="analysis-list">@for (o of local.unusual; track $index) { <li>{{ o }}</li> }</ul>
+                }
+                @if (local.savings.length) {
+                  <h3 class="analysis-sub">Ways to save</h3>
+                  <ul class="analysis-list">@for (o of local.savings; track $index) { <li>{{ o }}</li> }</ul>
+                }
+                <p class="analysis-note">Calculated on your device from your records.</p>
+
+                @if (aiResult(); as r) {
+                  <div class="ai-block">
+                    <h3 class="analysis-sub">AI analysis</h3>
+                    @if (!r.current) {
+                      <p class="analysis-note">Your transactions changed since this was written.</p>
+                    }
+                    <ul class="analysis-list">
+                      @for (o of r.analysis.observations; track $index) { <li>{{ o }}</li> }
+                      @for (o of r.analysis.unusual; track $index) { <li>{{ o }}</li> }
+                      @for (o of r.analysis.savings; track $index) { <li>{{ o }}</li> }
+                    </ul>
+                  </div>
+                }
+
+                @if (aiError(); as view) {
+                  <app-ai-status-card [view]="view" (action)="onAiAction($event)" />
+                }
+
+                @if (aiConnected()) {
+                  @if (!aiResult() || !aiResult()!.current) {
+                    <button type="button" class="btn btn-sm btn-secondary" [disabled]="aiBusy()" [attr.aria-busy]="aiBusy()" (click)="askAi(!!aiResult())">
+                      @if (aiBusy()) { Analysing… } @else if (aiResult()) { Update AI analysis } @else { Ask AI for a deeper look }
+                    </button>
+                    <p class="analysis-note">Sends this month's totals by category and date to your AI provider; no descriptions, notes or merchants.</p>
+                  }
+                } @else {
+                  <button type="button" class="btn btn-sm btn-ghost" (click)="connectAi()">Connect AI for a deeper analysis</button>
+                }
+              }
+            </div>
+          }
         </div>
 
         <div class="preview-footer">
+          <h3 class="recent-title">Recent this month</h3>
           @for (tx of recentTransactions(); track tx.id) {
-            <div class="preview-tx">
-              <span
-                class="tx-dot"
-                [class.tx-income]="tx.type === 'income'"
-                [class.tx-expense]="tx.type === 'expense'"
-              ></span>
-
+            <a class="preview-tx" [routerLink]="['/transactions', tx.id]">
+              <span class="tx-dot" [class.tx-income]="tx.type === 'income'" [class.tx-expense]="tx.type === 'expense'"></span>
               <span class="tx-label">{{ tx.description }}</span>
-
-              <span
-                class="tx-amount"
-                [class.text-income]="tx.type === 'income'"
-                [class.text-expense]="tx.type === 'expense'"
-              >
-                {{ tx.type === "income" ? "+" : "-"
-                }}{{ tx.amount | currencyFormat: symbol() }}
+              <span class="tx-amount" [class.text-income]="tx.type === 'income'" [class.text-expense]="tx.type === 'expense'">
+                {{ tx.type === "income" ? "+" : "-" }}{{ tx.amount | currencyFormat: symbol() }}
               </span>
-            </div>
+            </a>
           } @empty {
             <div class="preview-empty">No transactions this month yet.</div>
+          }
+          @if (monthTransactions().length > 0) {
+            <a class="view-all" routerLink="/transactions" [queryParams]="{ month: monthKey }">View All {{ monthName }} Transactions →</a>
           }
         </div>
       </div>
@@ -137,234 +169,38 @@
 
   <!-- Features -->
   <section class="features">
-    <h2 class="section-title">
-      Everything you need to understand your finances
-    </h2>
+    <h2 class="section-title">Everything you need to understand your finances</h2>
 
     <div class="features-grid">
-      <div class="feature-card">
-        <div class="feature-icon feature-icon-blue">
-          <svg
-            width="24"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M17 1l4 4-4 4" />
-            <path d="M3 11V9a4 4 0 0 1 4-4h14" />
-            <path d="M7 23l-4-4 4-4" />
-            <path d="M21 13v2a4 4 0 0 1-4 4H3" />
-          </svg>
-        </div>
-
+      <a class="feature-card" routerLink="/transactions">
+        <div class="feature-icon feature-icon-blue"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 1l4 4-4 4" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><path d="M7 23l-4-4 4-4" /><path d="M21 13v2a4 4 0 0 1-4 4H3" /></svg></div>
         <h3 class="feature-title">Personal Data Tracking</h3>
+        <p class="feature-desc">Record income and expenses with categories, payment modes and notes. Search, filter and share receipts.</p>
+      </a>
 
-        <p class="feature-desc">
-          Record income and expenses with categories, dates, and notes. Full
-          CRUD with search, filter, and sort.
-        </p>
-      </div>
-
-      <div class="feature-card">
-        <div class="feature-icon feature-icon-green">
-          <svg
-            width="24"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M3 3v18h18" />
-            <path d="M18 17V9" />
-            <path d="M13 17V5" />
-            <path d="M8 17v-3" />
-          </svg>
-        </div>
-
+      <a class="feature-card" routerLink="/dashboard">
+        <div class="feature-icon feature-icon-green"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18" /><path d="M18 17V9" /><path d="M13 17V5" /><path d="M8 17v-3" /></svg></div>
         <h3 class="feature-title">Interactive Analytics</h3>
+        <p class="feature-desc">See income against expenses over time and where your money goes by category, for any date range.</p>
+      </a>
 
-        <p class="feature-desc">
-          Visualize spending patterns with bar, line, and donut charts. Compare
-          periods and track trends.
-        </p>
-      </div>
+      <a class="feature-card" routerLink="/trips">
+        <div class="feature-icon feature-icon-blue"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="3" y1="13" x2="21" y2="13" /></svg></div>
+        <h3 class="feature-title">Trips</h3>
+        <p class="feature-desc">Track a trip's cash and online balances, its spending and its memories, with an optional AI recap.</p>
+      </a>
 
-      <div class="feature-card">
-        <div class="feature-icon feature-icon-amber">
-          <svg
-            width="24"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path
-              d="M12 2a3 3 0 0 0-3 3v1.5a3 3 0 0 0 3 3 3 3 0 0 0 3-3V5a3 3 0 0 0-3-3z"
-            />
-            <path
-              d="M12 14.5a3 3 0 0 0-3 3V19a3 3 0 0 0 6 0v-1.5a3 3 0 0 0-3-3z"
-            />
-            <path d="M5 8a3 3 0 0 0 0 6h1.5a3 3 0 0 0 0-6H5z" />
-            <path d="M17.5 8a3 3 0 0 0 0 6H19a3 3 0 0 0 0-6h-1.5z" />
-          </svg>
-        </div>
-
+      <a class="feature-card" routerLink="/ai-insights">
+        <div class="feature-icon feature-icon-amber"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v1.5a3 3 0 0 0 3 3 3 3 0 0 0 3-3V5a3 3 0 0 0-3-3z" /><path d="M12 14.5a3 3 0 0 0-3 3V19a3 3 0 0 0 6 0v-1.5a3 3 0 0 0-3-3z" /><path d="M5 8a3 3 0 0 0 0 6h1.5a3 3 0 0 0 0-6H5z" /><path d="M17.5 8a3 3 0 0 0 0 6H19a3 3 0 0 0 0-6h-1.5z" /></svg></div>
         <h3 class="feature-title">AI-Powered Insights</h3>
+        <p class="feature-desc">Ask questions about your spending using your own AI provider key, or a local model with Ollama.</p>
+      </a>
 
-        <p class="feature-desc">
-          Ask questions about your spending and get structured analysis. Local
-          analysis now, AI provider integration ready.
-        </p>
-      </div>
-
-      <div class="feature-card">
-        <div class="feature-icon feature-icon-purple">
-          <svg
-            width="24"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-          </svg>
-        </div>
-
+      <a class="feature-card" routerLink="/info">
+        <div class="feature-icon feature-icon-purple"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg></div>
         <h3 class="feature-title">Local-First Privacy</h3>
-
-        <p class="feature-desc">
-          Your data is stored in your browser via IndexedDB. No server, no
-          tracking, no permissions required.
-        </p>
-      </div>
-    </div>
-  </section>
-
-  <!-- Dashboard Preview -->
-  <section class="preview-section">
-    <h2 class="section-title">A closer look at the dashboard</h2>
-
-    <div class="preview-grid">
-      <div class="card preview-summary-card">
-        <div class="card-title">Total Balance</div>
-
-        <div class="preview-big-value">
-          {{ totalBalance() | currencyFormat: symbol() }}
-        </div>
-
-        @if (hasTransactions()) {
-          <div
-            class="preview-trend"
-            [class.text-success]="summary().netBalance >= 0"
-            [class.text-error]="summary().netBalance < 0"
-          >
-            This month: {{ summary().netBalance >= 0 ? "+" : ""
-            }}{{ summary().netBalance | currencyFormat: symbol() }}
-          </div>
-        } @else {
-          <div class="preview-empty-text">No transactions yet</div>
-        }
-      </div>
-
-      <div class="card preview-chart-card">
-        <div class="card-title">Spending Trend</div>
-
-        @if (hasTrendData()) {
-          <div class="preview-line-chart">
-            <svg viewBox="0 0 300 100" class="line-chart-svg">
-              <polyline
-                [attr.points]="trendPoints()"
-                fill="none"
-                stroke="var(--primary)"
-                stroke-width="2.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-
-              <polyline
-                [attr.points]="trendAreaPoints()"
-                fill="url(#grad)"
-                stroke="none"
-              />
-
-              <defs>
-                <linearGradient id="grad" x1="0" y1="0" x2="0" y2="1">
-                  <stop
-                    offset="0%"
-                    stop-color="var(--primary)"
-                    stop-opacity="0.2"
-                  />
-
-                  <stop
-                    offset="100%"
-                    stop-color="var(--primary)"
-                    stop-opacity="0"
-                  />
-                </linearGradient>
-              </defs>
-            </svg>
-          </div>
-
-          <div class="preview-empty-text">Monthly expenses, last 6 months</div>
-        } @else {
-          <div class="preview-empty-text">No spending data available</div>
-        }
-      </div>
-
-      <div class="card preview-ai-card">
-        <div class="card-title">AI Insight</div>
-
-        <div class="preview-ai-content">
-          <div class="ai-badge">Local Analysis</div>
-
-          @if (insight(); as text) {
-            <p>{{ text }}</p>
-          } @else {
-            <p>Add transactions to see insights.</p>
-          }
-        </div>
-      </div>
-
-      <div class="card preview-tx-card">
-        <div class="card-title">Recent Transactions</div>
-
-        <div class="preview-tx-list">
-          @for (tx of latestTransactions(); track tx.id) {
-            <div class="preview-tx-row">
-              <span
-                class="tx-dot"
-                [class.tx-income]="tx.type === 'income'"
-                [class.tx-expense]="tx.type === 'expense'"
-              ></span>
-
-              <span>{{ tx.description }}</span>
-
-              <span
-                [class.text-income]="tx.type === 'income'"
-                [class.text-expense]="tx.type === 'expense'"
-              >
-                {{ tx.type === "income" ? "+" : "-"
-                }}{{ tx.amount | currencyFormat: symbol() }}
-              </span>
-            </div>
-          } @empty {
-            <div class="preview-empty-text">No transactions yet</div>
-          }
-        </div>
-      </div>
+        <p class="feature-desc">Your records are stored on this device. Nothing is uploaded unless you use AI, and you choose what to ask.</p>
+      </a>
     </div>
   </section>
 

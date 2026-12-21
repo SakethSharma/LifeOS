@@ -1,0 +1,157 @@
+<div class="dialog-overlay" (click)="close()">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="trip-form-title" (click)="$event.stopPropagation()">
+    <div class="dialog-header">
+      <h2 class="dialog-title" id="trip-form-title">{{ isEdit() ? "Edit Trip" : "New Trip" }}</h2>
+      <button type="button" class="icon-btn" (click)="close()" aria-label="Close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+      </button>
+    </div>
+
+    <form (ngSubmit)="save()" novalidate>
+      <div class="dialog-body">
+        <div class="form-group">
+          <label class="form-label" for="trip-title">Trip title *</label>
+          <input id="trip-title" class="form-control" name="title" maxlength="80" placeholder="e.g. Goa with college friends" [ngModel]="title()" (ngModelChange)="title.set($event)" />
+          @if (errors()["title"]; as e) { <div class="form-error">{{ e }}</div> }
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="trip-location">Location</label>
+          <input id="trip-location" class="form-control" name="location" maxlength="120" placeholder="e.g. North Goa" [ngModel]="location()" (ngModelChange)="location.set($event)" />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="trip-desc">Description</label>
+          <textarea id="trip-desc" class="form-control grow" name="description" rows="2" maxlength="1000" [ngModel]="description()" (ngModelChange)="description.set($event)"></textarea>
+        </div>
+
+        <fieldset class="group">
+          <legend class="section-label">Dates</legend>
+          <div class="pair">
+            <div class="form-group">
+              <span class="form-label">Start date *</span>
+              <app-date-field [value]="startDate()" (valueChange)="startDate.set($event)" ariaLabel="Start date" />
+              @if (errors()["startDate"]; as e) { <div class="form-error">{{ e }}</div> }
+            </div>
+            <div class="form-group">
+              <span class="form-label">Start time</span>
+              <app-time-field [value]="startTime()" (valueChange)="startTime.set($event)" ariaLabel="Start time" />
+            </div>
+          </div>
+          <div class="pair">
+            <div class="form-group">
+              <span class="form-label">End date (optional)</span>
+              <app-date-field [value]="endDate()" (valueChange)="endDate.set($event)" ariaLabel="End date" />
+            </div>
+            <div class="form-group">
+              <span class="form-label">End time</span>
+              <app-time-field [value]="endTime()" (valueChange)="endTime.set($event)" ariaLabel="End time" />
+            </div>
+          </div>
+          @if (endDate()) {
+            <button type="button" class="btn btn-ghost btn-sm" (click)="endDate.set(''); endTime.set('')">Clear end date</button>
+          }
+          @if (errors()["endDate"]; as e) { <div class="form-error">{{ e }}</div> }
+          <p class="hint">
+            {{ formatDate(startDate()) }}{{ endDate() ? " → " + formatDate(endDate()) : " → open-ended (use End Trip when you're back)" }}
+          </p>
+        </fieldset>
+
+        <fieldset class="group">
+          <legend class="section-label">Starting balances</legend>
+          <div class="pair">
+            <div class="form-group">
+              <label class="form-label" for="trip-cash">Cash ({{ symbol() }})</label>
+              <input id="trip-cash" type="number" inputmode="decimal" min="0" step="0.01" class="form-control" name="initialCash" [ngModel]="initialCash()" (ngModelChange)="initialCash.set($event)" />
+              @if (errors()["initialCash"]; as e) { <div class="form-error">{{ e }}</div> }
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="trip-online">Online / UPI ({{ symbol() }})</label>
+              <input id="trip-online" type="number" inputmode="decimal" min="0" step="0.01" class="form-control" name="initialOnline" [ngModel]="initialOnline()" (ngModelChange)="initialOnline.set($event)" />
+              @if (errors()["initialOnline"]; as e) { <div class="form-error">{{ e }}</div> }
+            </div>
+          </div>
+          <label class="toggle-line">
+            <input type="checkbox" [checked]="useDenominations()" (change)="useDenominations.set($any($event.target).checked)" />
+            Record cash notes &amp; coins (optional)
+          </label>
+          @if (useDenominations()) {
+            <app-denomination-input
+              [value]="cashDenominations()"
+              [currencyCode]="currencyCode()"
+              [symbol]="symbol()"
+              [target]="initialCash()"
+              label="Initial cash denominations"
+              (valueChange)="cashDenominations.set($event)"
+              (useTotal)="initialCash.set($event)"
+            />
+            @if (errors()["denominations"]; as e) { <div class="form-error">{{ e }}</div> }
+          }
+        </fieldset>
+
+        <fieldset class="group">
+          <legend class="section-label">Members</legend>
+          @if (members().length) {
+            <div class="chip-list members">
+              @for (m of members(); track m) {
+                <span class="chip chip-static">
+                  {{ m }}
+                  <button type="button" class="chip-remove" (click)="removeMember(m)" [attr.aria-label]="'Remove ' + m">×</button>
+                </span>
+              }
+            </div>
+          }
+          <div class="inline-add">
+            <input class="form-control" name="memberInput" placeholder="Name (Enter or comma to add)" [ngModel]="memberInput()" (ngModelChange)="memberInput.set($event)" (keydown)="onMemberKey($event)" aria-label="Add a member" />
+            <button type="button" class="btn btn-secondary btn-sm" (click)="addMembers()">Add</button>
+          </div>
+        </fieldset>
+
+        <fieldset class="group">
+          <legend class="section-label">Roadmap / itinerary (optional)</legend>
+          @for (item of roadmap(); track item.id; let i = $index) {
+            <div class="row-editor">
+              <div class="row-fields">
+                <app-date-field [value]="item.date ?? ''" (valueChange)="updateRoadmap(item.id, { date: $event })" [ariaLabel]="'Day of stop ' + (i + 1)" />
+                <input class="form-control" [name]="'rm-title-' + item.id" placeholder="Stop or plan, e.g. Fort Aguada" [ngModel]="item.title" (ngModelChange)="updateRoadmap(item.id, { title: $event })" [attr.aria-label]="'Stop ' + (i + 1) + ' title'" />
+                <input class="form-control" [name]="'rm-notes-' + item.id" placeholder="Notes (optional)" [ngModel]="item.notes ?? ''" (ngModelChange)="updateRoadmap(item.id, { notes: $event })" [attr.aria-label]="'Stop ' + (i + 1) + ' notes'" />
+              </div>
+              <button type="button" class="icon-btn" (click)="removeRoadmap(item.id)" [attr.aria-label]="'Remove stop ' + (i + 1)">×</button>
+            </div>
+          }
+          @if (errors()["roadmap"]; as e) { <div class="form-error">{{ e }}</div> }
+          <button type="button" class="btn btn-ghost btn-sm" (click)="addRoadmapItem()">+ Add stop</button>
+        </fieldset>
+
+        <fieldset class="group">
+          <legend class="section-label">Photos &amp; Drive links (optional)</legend>
+          @for (link of links(); track link.id; let i = $index) {
+            <div class="row-editor">
+              <div class="row-fields">
+                <input class="form-control" [name]="'ln-label-' + link.id" placeholder="Label, e.g. Day 1 photos" [ngModel]="link.label" (ngModelChange)="updateLink(link.id, { label: $event })" [attr.aria-label]="'Link ' + (i + 1) + ' label'" />
+                <input class="form-control" type="url" inputmode="url" [name]="'ln-url-' + link.id" placeholder="https://drive.google.com/…" [ngModel]="link.url" (ngModelChange)="updateLink(link.id, { url: $event })" [attr.aria-label]="'Link ' + (i + 1) + ' address'" />
+              </div>
+              <button type="button" class="icon-btn" (click)="removeLink(link.id)" [attr.aria-label]="'Remove link ' + (i + 1)">×</button>
+            </div>
+          }
+          @if (errors()["links"]; as e) { <div class="form-error">{{ e }}</div> }
+          <button type="button" class="btn btn-ghost btn-sm" (click)="addLink()">+ Add link</button>
+        </fieldset>
+
+        <div class="form-group">
+          <label class="form-label" for="trip-details">Other details</label>
+          <textarea id="trip-details" class="form-control grow" name="details" rows="2" maxlength="2000" placeholder="Stay, bookings, contacts…" [ngModel]="details()" (ngModelChange)="details.set($event)"></textarea>
+        </div>
+
+        @if (saveError(); as e) {
+          <div class="notice notice-error" role="alert">{{ e }}</div>
+        }
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-secondary" (click)="close()" [disabled]="saving()">Cancel</button>
+        <button type="submit" class="btn" [disabled]="saving()">{{ saving() ? "Saving…" : isEdit() ? "Save Trip" : "Create Trip" }}</button>
+      </div>
+    </form>
+  </div>
+</div>

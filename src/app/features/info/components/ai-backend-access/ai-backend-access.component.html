@@ -1,0 +1,143 @@
+<section class="sub" aria-labelledby="ai-backend-access-title">
+  <h4 id="ai-backend-access-title" class="sub-heading">Backend access</h4>
+
+  <div class="access-block">
+    <span class="field-label">AI service address</span>
+    @if (editingUrl()) {
+      <div class="access-form">
+        <input
+          class="form-control"
+          type="url"
+          inputmode="url"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="lifeos-api.netlify.app"
+          aria-label="AI service address"
+          [value]="urlInput()"
+          (input)="onUrlInput($event)"
+          (keydown.enter)="saveUrl()"
+        />
+        @if (urlMessage()) {
+          <p class="field-error" role="alert">{{ urlMessage() }}</p>
+        }
+        <div class="access-actions">
+          <button type="button" class="btn" (click)="saveUrl()">Save</button>
+          <button type="button" class="btn btn-secondary" (click)="cancelUrl()">Cancel</button>
+        </div>
+      </div>
+    } @else {
+      <div class="access-row">
+        <span class="access-status" [class.saved]="!!backendHost()">
+          @if (backendHost(); as host) {
+            {{ host }}{{ backend().source === "build" ? " (built into this app)" : "" }}
+          } @else {
+            Not set — AI can't work in this app until it is
+          }
+        </span>
+        <div class="access-actions">
+          <button type="button" class="btn btn-sm" [class.btn-secondary]="!!backendHost()" (click)="startUrlEdit()">
+            {{ backendHost() ? "Change" : "Enter Address" }}
+          </button>
+          @if (backend().source === "device") {
+            <button type="button" class="btn btn-ghost btn-sm" (click)="resetUrl()">Reset</button>
+          }
+        </div>
+      </div>
+    }
+  </div>
+
+  <p class="sub-hint">
+    The LifeOS app reaches its AI service with your private access code. Enter
+    it once on this phone — it is saved only here and only sent to the LifeOS
+    AI service. Ollama doesn't need it.
+  </p>
+
+  @if (editing()) {
+    <div class="access-form">
+      <label class="field-label" for="ai-backend-access-code">Access code</label>
+      <div class="access-input-row">
+        <input
+          id="ai-backend-access-code"
+          class="form-control access-input"
+          [type]="showCode() ? 'text' : 'password'"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          [value]="codeInput()"
+          (input)="onInput($event)"
+          (keydown.enter)="save()"
+        />
+        <button
+          type="button"
+          class="access-icon-btn"
+          [attr.aria-label]="showCode() ? 'Hide access code' : 'Show access code'"
+          [attr.aria-pressed]="showCode()"
+          (click)="showCode.set(!showCode())"
+        >
+          {{ showCode() ? "Hide" : "Show" }}
+        </button>
+      </div>
+
+      @if (validationMessage()) {
+        <p class="field-error" role="alert">{{ validationMessage() }}</p>
+      }
+
+      <div class="access-actions">
+        <button type="button" class="btn" (click)="save()">Save</button>
+        <button type="button" class="btn btn-secondary" (click)="cancel()">Cancel</button>
+      </div>
+    </div>
+  } @else {
+    <div class="access-row">
+      <span class="access-status" [class.saved]="saved()">
+        {{ saved() ? "Access code saved on this phone" : "No access code yet" }}
+      </span>
+      <div class="access-actions">
+        <button type="button" class="btn btn-sm" [class.btn-secondary]="saved()" (click)="startEdit()">
+          {{ saved() ? "Replace" : "Enter Access Code" }}
+        </button>
+        @if (saved()) {
+          <button type="button" class="btn btn-ghost btn-sm" (click)="remove()">Remove</button>
+        }
+      </div>
+    </div>
+    @if (justSaved()) {
+      <p class="access-note" role="status">Saved. Now connect or test an AI provider below.</p>
+    }
+  }
+
+  <div class="access-block">
+    <button type="button" class="btn btn-secondary btn-sm" [disabled]="checking()" (click)="check()">
+      {{ checking() ? "Checking…" : "Check connection" }}
+    </button>
+    @if (checkError()) {
+      <p class="field-error" role="alert">{{ checkError() }}</p>
+    }
+    @if (diagnosis(); as d) {
+      <div class="diagnosis" [class.ok]="d.ok" role="status" aria-live="polite">
+        <strong>{{ d.title }}</strong>
+        <p>{{ d.message }}</p>
+        <ol class="diag-steps">
+          @for (step of d.steps; track step.id) {
+            <li [class]="'diag-' + step.state">
+              <span class="diag-icon" aria-hidden="true">{{ stepIcon(step.state) }}</span>
+              <span class="diag-label">{{ step.label }}</span>
+              <span class="diag-detail">{{ step.detail }}<span class="visually-hidden"> ({{ step.state }})</span></span>
+            </li>
+          }
+        </ol>
+      </div>
+    }
+    @if (requestLog().length) {
+      <details class="diag-log">
+        <summary>Recent AI requests</summary>
+        <ul>
+          @for (e of requestLog(); track e.at + e.route) {
+            <li>{{ time(e.at) }} · {{ e.route }} · {{ e.host }} · {{ e.status ?? "no answer" }} · {{ e.outcome }} · {{ e.ms }} ms</li>
+          }
+        </ul>
+      </details>
+    }
+  </div>
+</section>

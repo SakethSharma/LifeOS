@@ -43,12 +43,28 @@ export const OLLAMA_CAPABILITIES: { attachments: readonly AiAttachmentKind[] } =
 
 export const AI_CREDENTIAL_HEADER = 'x-lifeos-ai-credential';
 
+/**
+ * Owner access code for the API-only backend site (the one the Android app
+ * calls). Typed into the app once, never built into it; the backend keeps only
+ * its SHA-256 (AI_ACCESS_CODE_SHA256). Not used by the same-origin website.
+ */
+export const AI_ACCESS_HEADER = 'x-lifeos-access';
+
+/** A generated access code: 32+ base64url characters (`randomBytes(32).toString('base64url')` gives 43). */
+export function isWellFormedAccessCode(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(value);
+}
+
 export type AiErrorCode =
   | 'NOT_CONFIGURED'
   | 'OFFLINE'
   | 'NETWORK_ERROR'
   | 'TIMEOUT'
   | 'INVALID_KEY'
+  /** A saved key can no longer be used (it expired, or the server's secret changed): enter it again. The key itself may be fine. */
+  | 'CREDENTIAL_EXPIRED'
+  /** App-side only: the pasted key looks like another provider's key. */
+  | 'KEY_PROVIDER_MISMATCH'
   /** Key is valid but not allowed this request (model, region, project permissions). */
   | 'PERMISSION_DENIED'
   /** Provider says credits are used up / payment is required. */
@@ -66,6 +82,10 @@ export type AiErrorCode =
   | 'INVALID_REQUEST'
   | 'SERVER_ERROR'
   | 'BACKEND_UNAVAILABLE'
+  /** A non-LifeOS 401/403 in front of the AI routes: e.g. Netlify password protection. */
+  | 'BACKEND_PROTECTED'
+  /** The API-only backend needs the owner access code, and it was missing or wrong. */
+  | 'ACCESS_DENIED'
   /** App-side only: the server answering isn't the LifeOS AI backend (e.g. a plain file server). */
   | 'BACKEND_NOT_RUNNING'
   /** App-side only: the local AI server (Ollama) didn't answer — not running, wrong URL, or blocked by the browser (CORS). */
@@ -82,6 +102,8 @@ export const AI_ERROR_CODES: readonly AiErrorCode[] = [
   'NETWORK_ERROR',
   'TIMEOUT',
   'INVALID_KEY',
+  'CREDENTIAL_EXPIRED',
+  'KEY_PROVIDER_MISMATCH',
   'PERMISSION_DENIED',
   'QUOTA_EXCEEDED',
   'BILLING_NOT_CONFIGURED',
@@ -93,6 +115,8 @@ export const AI_ERROR_CODES: readonly AiErrorCode[] = [
   'INVALID_REQUEST',
   'SERVER_ERROR',
   'BACKEND_UNAVAILABLE',
+  'BACKEND_PROTECTED',
+  'ACCESS_DENIED',
   'BACKEND_NOT_RUNNING',
   'LOCAL_AI_UNREACHABLE',
   'MODEL_UNAVAILABLE',
@@ -144,7 +168,14 @@ export interface AiChatRequest {
   model?: string;
 }
 
-export type AiExtractTask = 'salary_document';
+/**
+ * Structured AI tasks. Each has fixed server-side instructions and returns a
+ * single JSON object that the app validates before showing anything.
+ * - salary_document: read a salary document into fields;
+ * - monthly_analysis: observations about one month's aggregated spending;
+ * - trip_summary: a trip narrative plus financial analysis and saving tips.
+ */
+export type AiExtractTask = 'salary_document' | 'monthly_analysis' | 'trip_summary';
 
 export type AiContentBlock =
   | { type: 'text'; text: string }
@@ -272,4 +303,41 @@ export function maskApiKey(apiKey: string): string {
   const prefix = prefixMatch ? prefixMatch[1] : '';
 
   return `${prefix}${dots}${key.slice(-4)}`;
+}
+
+// ---- Pasted keys ------------------------------------------------------------------
+
+/**
+ * Cleans a pasted API key. Copying from web pages, password managers, chat
+ * apps or .env files often brings along characters that are invisible in an
+ * input but make the provider reject the key: zero-width spaces, a byte-order
+ * mark, non-breaking spaces, surrounding quotes, a "Bearer " prefix or a
+ * "OPENAI_API_KEY=" prefix. Only those wrappers are removed; the key's own
+ * characters are never altered.
+ */
+export function normalizeApiKeyInput(raw: string): string {
+  let key = raw.replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\u00A0\u2007\u202F]/g, ' ').trim();
+  // Wrappers can nest ("Bearer …" in quotes, NAME="…"): peel until nothing changes.
+  for (let previous = ''; previous !== key; ) {
+    previous = key;
+    // NAME=value or NAME: value, as copied from an .env file or a docs snippet.
+    key = key.replace(/^(?:export\s+)?[A-Z][A-Z0-9_]*\s*[=:]\s*/, '');
+    key = key.replace(/^Bearer\s+/i, '');
+    key = key.replace(/[;,]$/, '');
+    const quoted = /^(["'`\u201C\u2018])(.*)(["'`\u201D\u2019])$/s.exec(key);
+    if (quoted) key = quoted[2];
+    key = key.trim();
+  }
+  return key;
+}
+
+/**
+ * The provider a key's well-known prefix belongs to, or null when the
+ * format doesn't say (keys without a known prefix are never judged).
+ */
+export function detectKeyProvider(key: string): AiProviderId | null {
+  if (/^sk-ant-/.test(key)) return 'anthropic';
+  if (/^AIza[0-9A-Za-z_-]{20,}$/.test(key)) return 'gemini';
+  if (/^sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}/.test(key)) return 'openai';
+  return null;
 }

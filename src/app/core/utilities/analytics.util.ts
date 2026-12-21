@@ -249,3 +249,98 @@ export function buildAnalyticsSummary(
 
   return result;
 }
+
+export interface CategoryBreakdownRow {
+  category: string;
+  amount: number;
+  /** Share of total expenses in the period, 0–100, one decimal. */
+  percentage: number;
+  count: number;
+}
+
+/**
+ * Spending per category for a set of transactions (expenses only). Every
+ * configured category appears, including those with no spending, plus any
+ * other category found in the data. Sorted by amount (highest first), then
+ * alphabetically, so the order is stable. Percentages share one base: the
+ * period's total expenses.
+ */
+export function buildCategoryBreakdown(transactions: Transaction[], configured: readonly string[]): CategoryBreakdownRow[] {
+  const totals = new Map<string, { minor: number; count: number }>();
+  for (const c of configured) totals.set(c, { minor: 0, count: 0 });
+
+  let totalMinor = 0;
+  for (const t of transactions) {
+    if (t.type !== 'expense') continue;
+    const minor = Math.round(t.amount * 100);
+    const entry = totals.get(t.category) ?? { minor: 0, count: 0 };
+    entry.minor += minor;
+    entry.count += 1;
+    totals.set(t.category, entry);
+    totalMinor += minor;
+  }
+
+  return [...totals.entries()]
+    .map(([category, v]) => ({
+      category,
+      amount: v.minor / 100,
+      percentage: totalMinor > 0 ? Math.round((v.minor / totalMinor) * 1000) / 10 : 0,
+      count: v.count,
+    }))
+    .sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
+}
+
+// ---- Cumulative spending, this month vs last month ---------------------------------
+
+export interface CumulativeSpendSeries {
+  /** Days in the current month (x axis runs 1..daysInMonth). */
+  daysInMonth: number;
+  /** Day of the month reached so far (the current series stops here). */
+  dayReached: number;
+  /** Running expense total for this month, index 0 = day 1. */
+  current: number[];
+  /** Running expense total for the previous month, index 0 = day 1, capped to daysInMonth. */
+  previous: number[];
+  /** Previous month's running total at the same day reached. */
+  previousAtSameDay: number;
+}
+
+/**
+ * Running expense totals day by day for a month ("YYYY-MM") and the month
+ * before it, so the two can be compared on the same day of the month.
+ */
+export function cumulativeMonthSpend(transactions: Transaction[], monthKey: string, today: Date = new Date()): CumulativeSpendSeries {
+  const [year, month] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const prevYear = month === 1 ? year - 1 : year;
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevDays = new Date(prevYear, prevMonth, 0).getDate();
+  const prevKey = `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+  const dayReached = todayKey === monthKey ? today.getDate() : todayKey > monthKey ? daysInMonth : 0;
+
+  const perDay = (key: string, days: number) => {
+    const minor = new Array<number>(days).fill(0);
+    for (const t of transactions) {
+      if (t.type !== 'expense' || !t.date.startsWith(key)) continue;
+      const day = Number(t.date.slice(8, 10));
+      if (day >= 1 && day <= days) minor[day - 1] += Math.round(t.amount * 100);
+    }
+    let running = 0;
+    return minor.map((m) => (running += m) / 100);
+  };
+
+  const current = perDay(monthKey, daysInMonth).slice(0, dayReached);
+  const previousFull = perDay(prevKey, prevDays);
+  const previous = previousFull.slice(0, Math.min(prevDays, daysInMonth));
+  const sameDay = Math.min(dayReached, prevDays);
+
+  return {
+    daysInMonth,
+    dayReached,
+    current,
+    previous,
+    previousAtSameDay: sameDay > 0 ? previousFull[sameDay - 1] : 0,
+  };
+}

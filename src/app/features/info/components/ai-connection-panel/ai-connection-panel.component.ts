@@ -8,13 +8,14 @@ import {
   providerLabel,
 } from '../../../../core/ai/ai-provider-guides';
 import type { AiProviderInfo } from '../../../../core/ai/ai-provider-guides';
-import { OLLAMA_PROVIDER, isAiProviderId } from '../../../../core/ai/ai-contract';
+import { OLLAMA_PROVIDER, detectKeyProvider, isAiProviderId, normalizeApiKeyInput } from '../../../../core/ai/ai-contract';
 import type { AiErrorCode, AiModelInfo, AiProviderChoice, AiProviderId } from '../../../../core/ai/ai-contract';
 import { OLLAMA_DEFAULT_URL, normalizeOllamaUrl } from '../../../../core/ai/ollama-client';
 import { describeAiError, toAiErrorCode } from '../../../../core/ai/ai-errors';
 import type { AiErrorAction, AiErrorView } from '../../../../core/ai/ai-errors';
 import type { ProviderConnectionView } from '../../../../core/ai/ai-connection-manager';
 import { AiStatusCardComponent } from '../../../../shared/components/ai-status-card/ai-status-card.component';
+import { AiBackendAccessComponent } from '../ai-backend-access/ai-backend-access.component';
 
 /** Outcome of the last save/test for one provider, shown under its card. */
 type RowResult =
@@ -59,7 +60,7 @@ const STATUS_LABELS = {
 @Component({
   selector: 'app-ai-connection-panel',
   standalone: true,
-  imports: [AiStatusCardComponent],
+  imports: [AiStatusCardComponent, AiBackendAccessComponent],
   templateUrl: './ai-connection-panel.component.html',
   styleUrl: './ai-connection-panel.component.scss',
 })
@@ -80,6 +81,8 @@ export class AiConnectionPanelComponent {
   readonly appIsHttps = typeof location !== 'undefined' && location.protocol === 'https:';
 
   activeProvider = this.ai.activeProvider;
+  /** Android app: the API-only backend needs the owner access code. */
+  readonly usesBackendAccessCode = this.ai.usesBackendAccessCode;
 
   editing = signal<AiProviderId | null>(null);
   keyInput = signal('');
@@ -147,11 +150,11 @@ export class AiConnectionPanelComponent {
     const view = describeAiError(code);
 
     // On this panel the fix for a bad key is right here: update it.
-    if (code === 'INVALID_KEY') {
+    if (code === 'INVALID_KEY' || code === 'CREDENTIAL_EXPIRED') {
       return {
         ...view,
-        title: "We couldn't connect to your AI provider",
-        message: 'Please check your API key and try again.',
+        title: code === 'INVALID_KEY' ? "We couldn't connect to your AI provider" : view.title,
+        message: code === 'INVALID_KEY' ? 'Please check your API key and try again.' : view.message,
         action: 'check-key',
         actionLabel: 'Update Key',
         extraActions: [],
@@ -203,7 +206,8 @@ export class AiConnectionPanelComponent {
   async saveKey(provider: AiProviderId): Promise<void> {
     if (this.ai.isBusy(provider)) return;
 
-    const key = this.keyInput().trim();
+    // Strips what copying often adds (invisible characters, quotes, "Bearer ", NAME=).
+    const key = normalizeApiKeyInput(this.keyInput());
 
     if (!key) {
       this.validationMessage.set('Paste your API key first.');
@@ -213,6 +217,14 @@ export class AiConnectionPanelComponent {
 
     if (/\s/.test(key)) {
       this.validationMessage.set("That doesn't look like a complete key — it contains spaces. Try copying it again.");
+      return;
+    }
+
+    const looksLike = detectKeyProvider(key);
+    if (looksLike && looksLike !== provider) {
+      this.validationMessage.set(
+        `This key looks like it's for ${providerLabel(looksLike)}, but you're adding a key for ${providerLabel(provider)}. Add it under ${providerLabel(looksLike)} instead, or paste your ${providerLabel(provider)} key.`,
+      );
       return;
     }
 

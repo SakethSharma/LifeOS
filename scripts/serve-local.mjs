@@ -22,6 +22,7 @@ import {
   handleModels,
   handleTest,
   readBackendEnv,
+  handleHealth,
   safeConsoleLog,
 } from '../netlify/ai/handlers.ts';
 
@@ -30,6 +31,7 @@ const DEFAULT_STATIC_ROOT = join(PROJECT_ROOT, 'dist', 'demo', 'browser');
 
 /** Same routes netlify.toml rewrites to the functions. */
 export const API_ROUTES = {
+  '/api/ai/health': handleHealth,
   '/api/ai/connect': handleConnect,
   '/api/ai/test': handleTest,
   '/api/ai/models': handleModels,

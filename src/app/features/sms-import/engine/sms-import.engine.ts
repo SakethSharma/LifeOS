@@ -12,6 +12,10 @@
  *    kept, and only for items awaiting review.
  */
 import type { Transaction } from '../../../core/models/transaction.model';
+import { NOTES_NEEDED } from '../../../core/models/transaction.model';
+import type { Trip } from '../../../core/models/trip.model';
+import { transactionSortKey } from '../../../core/repositories/transaction-migration';
+import { resolveAutoTrip } from '../../../core/utilities/trip.util';
 import type {
   RawSms,
   SmsImportState,
@@ -22,7 +26,14 @@ import type {
 } from '../models/sms-import.model';
 import { SMS_METADATA_RETENTION_DAYS } from '../models/sms-import.model';
 import { classifySms } from '../utils/sms-parser.util';
-import { findLikelyExisting, importKey, messageKey, transactionTypeFor } from '../utils/sms-dedup.util';
+import {
+  CONTENT_DUPLICATE_WINDOW_MS,
+  contentKey,
+  findLikelyExisting,
+  importKey,
+  messageKey,
+  transactionTypeFor,
+} from '../utils/sms-dedup.util';
 import { planSmsScan, shouldAutoScan } from '../utils/sms-scan-plan.util';
 import type { SmsScanWindow } from '../utils/sms-scan-plan.util';
 
@@ -49,7 +60,14 @@ export interface SmsImportStore {
   commit(batch: { transactions: Transaction[]; records: SmsMessageRecord[]; state?: SmsImportState }): Promise<void>;
   pruneRecords(olderThan: number): Promise<number>;
   reviewRecords(): Promise<SmsMessageRecord[]>;
+  /** Message records received within [from, to] (epoch ms), for repeated-notification checks. */
+  recordsBetween(from: number, to: number): Promise<SmsMessageRecord[]>;
+  /** Active trips, for the same automatic trip tagging manual entries get. */
+  activeTrips(): Promise<Trip[]>;
 }
+
+/** Error code the native plugin uses when the permission is missing or was revoked. */
+export const SMS_PERMISSION_ERROR = 'PERMISSION_DENIED';
 
 export type SmsScanStage = 'connecting' | 'reading' | 'filtering' | 'deduplicating' | 'saving' | 'done';
 
@@ -104,7 +122,8 @@ export class SmsImportEngine {
     if (!record || record.status !== 'review' || !isValidCandidate(edited)) return null;
 
     const keyForImport = `sms:review:${key}`;
-    const transaction = this.toTransaction(edited, keyForImport);
+    const trip = resolveAutoTrip(await this.store.activeTrips(), edited.date, edited.time);
+    const transaction = this.toTransaction(edited, keyForImport, trip.kind === 'single' ? trip.trip.id : undefined);
     await this.store.commit({
       transactions: [transaction],
       records: [{ messageKey: key, status: 'imported', smsDate: record.smsDate, updatedAt: this.now() }],
@@ -166,9 +185,18 @@ export class SmsImportEngine {
       // 2. Classify locally; skip messages already handled.
       progress('filtering', messages.length);
       const keys = messages.map(messageKey);
+      const contents = messages.map(contentKey);
       const known = await this.store.getMessageRecords([...new Set(keys)]);
+      // Earlier copies of the same notification (identical sender + text) received shortly before.
+      const earliest = Math.min(...messages.map((m) => m.date).filter(Number.isFinite));
+      const recent = Number.isFinite(earliest)
+        ? await this.store.recordsBetween(earliest - CONTENT_DUPLICATE_WINDOW_MS, window.to)
+        : [];
+      const seenContent = new Map<string, number>();
+      for (const r of recent) if (r.contentKey) seenContent.set(r.contentKey, Math.max(seenContent.get(r.contentKey) ?? -Infinity, r.smsDate));
       const summary: SmsScanSummary = { checked: messages.length, candidates: 0, imported: 0, ignored: 0, duplicates: 0, awaitingReview: 0 };
-      const found: { key: string; sms: RawSms; candidate: SmsTransactionCandidate; reviewReason?: SmsReviewReason }[] = [];
+      const found: { key: string; content: string; sms: RawSms; candidate: SmsTransactionCandidate; reviewReason?: SmsReviewReason }[] = [];
+      const repeats: SmsMessageRecord[] = [];
       const seenInBatch = new Set<string>();
 
       messages.forEach((sms, i) => {
@@ -184,7 +212,21 @@ export class SmsImportEngine {
           summary.ignored++;
           return;
         }
-        found.push({ key, sms, candidate: result.candidate, ...(result.status === 'review' ? { reviewReason: result.reason } : {}) });
+        // The bank re-sent the identical notification: same transaction, not a new one.
+        // Only when the text itself pins the transaction down (a reference, or a
+        // stated date): identical undated texts can be two genuine payments, and
+        // those go to the "possible duplicate" review below instead.
+        const content = contents[i];
+        const previous = seenContent.get(content);
+        const pinned = !!result.candidate.reference || result.candidate.timeSource === 'message';
+        if (pinned && previous !== undefined && Math.abs(sms.date - previous) <= CONTENT_DUPLICATE_WINDOW_MS) {
+          summary.duplicates++;
+          repeats.push({ messageKey: key, status: 'imported', smsDate: sms.date, contentKey: content, updatedAt: this.now() });
+          return;
+        }
+        seenContent.set(content, sms.date);
+
+        found.push({ key, content, sms, candidate: result.candidate, ...(result.status === 'review' ? { reviewReason: result.reason } : {}) });
       });
       summary.candidates = found.length;
 
@@ -198,7 +240,9 @@ export class SmsImportEngine {
       const nearby = dates.length ? await this.store.transactionsBetween(shiftDay(dates[0], -1), shiftDay(dates[dates.length - 1], 1)) : [];
 
       const transactions: Transaction[] = [];
-      const records: SmsMessageRecord[] = [];
+      const records: SmsMessageRecord[] = [...repeats];
+      const trips = found.length ? await this.store.activeTrips() : [];
+      let tripAmbiguous = 0;
       const acceptedKeys = new Set<string>();
       const recordedAt = this.now();
 
@@ -208,7 +252,7 @@ export class SmsImportEngine {
 
         if (existingKeys.has(keyForImport) || acceptedKeys.has(keyForImport)) {
           summary.duplicates++;
-          records.push({ messageKey: f.key, status: 'imported', smsDate, updatedAt: recordedAt });
+          records.push({ messageKey: f.key, status: 'imported', smsDate, contentKey: f.content, updatedAt: recordedAt });
           return;
         }
 
@@ -216,16 +260,20 @@ export class SmsImportEngine {
         const reviewReason = f.reviewReason ?? (findLikelyExisting(f.candidate, [...nearby, ...transactions]) ? 'possible_manual_duplicate' : undefined);
         if (reviewReason) {
           summary.awaitingReview++;
-          records.push({ messageKey: f.key, status: 'review', smsDate, candidate: f.candidate, reviewReason, updatedAt: recordedAt });
+          records.push({ messageKey: f.key, status: 'review', smsDate, candidate: f.candidate, reviewReason, contentKey: f.content, updatedAt: recordedAt });
           return;
         }
 
         acceptedKeys.add(keyForImport);
-        transactions.push(this.toTransaction(f.candidate, keyForImport));
-        records.push({ messageKey: f.key, status: 'imported', smsDate, updatedAt: recordedAt });
+        // Same automatic trip tagging as a manual entry; overlapping trips are left for the user.
+        const trip = resolveAutoTrip(trips, f.candidate.date, f.candidate.time);
+        if (trip.kind === 'ambiguous') tripAmbiguous++;
+        transactions.push(this.toTransaction(f.candidate, keyForImport, trip.kind === 'single' ? trip.trip.id : undefined));
+        records.push({ messageKey: f.key, status: 'imported', smsDate, contentKey: f.content, updatedAt: recordedAt });
         summary.imported++;
       });
 
+      if (tripAmbiguous) summary.tripAmbiguous = tripAmbiguous;
       if (options.signal?.aborted) return { status: 'cancelled' };
 
       // 4. One atomic write: transactions + message records + checkpoint.
@@ -241,71 +289,117 @@ export class SmsImportEngine {
           lastScanAttemptAt: startedAt,
           lastScanStatus: 'success',
           lastScanSummary: summary,
+          totals: {
+            imported: (fresh.totals?.imported ?? 0) + summary.imported,
+            ignored: (fresh.totals?.ignored ?? 0) + summary.ignored,
+            duplicates: (fresh.totals?.duplicates ?? 0) + summary.duplicates,
+          },
         },
       });
 
       await this.store.pruneRecords(this.now() - SMS_METADATA_RETENTION_DAYS * 86_400_000).catch(() => 0);
       progress('done', messages.length, found.length);
       return { status: 'success', summary, window };
-    } catch {
+    } catch (err) {
       // Nothing was committed; the checkpoint stays where it was, so the next scan resumes safely.
+      // Permission revoked mid-scan (Android Settings) is reported as such, not as a failure.
+      const revoked = errorCode(err) === SMS_PERMISSION_ERROR;
       const fresh = await this.store.getState().catch(() => state);
-      await this.store.saveState({ ...fresh, lastScanAttemptAt: startedAt, lastScanStatus: 'failed' }).catch(() => undefined);
-      return { status: 'failed' };
+      await this.store
+        .saveState({ ...fresh, lastScanAttemptAt: startedAt, lastScanStatus: revoked ? 'permission_denied' : 'failed' })
+        .catch(() => undefined);
+      return revoked ? { status: 'permission_denied' } : { status: 'failed' };
     }
   }
 
-  private toTransaction(candidate: SmsTransactionCandidate, keyForImport: string): Transaction {
+  private toTransaction(candidate: SmsTransactionCandidate, keyForImport: string, tripId?: string): Transaction {
     const nowIso = new Date(this.now()).toISOString();
-    const notes = [
-      candidate.accountSuffix ? `A/c ••${candidate.accountSuffix}` : '',
-      candidate.reference ? `Ref ${candidate.reference}` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    const details = {
+      ...(candidate.mode ? { mode: candidate.mode } : candidate.paymentMethod ? { mode: candidate.paymentMethod } : {}),
+      ...(candidate.bank ? { bank: candidate.bank } : {}),
+      ...(candidate.accountSuffix ? { accountSuffix: candidate.accountSuffix } : {}),
+      ...(candidate.reference ? { reference: candidate.reference } : {}),
+      ...(candidate.counterparty
+        ? { counterparty: candidate.counterparty, counterpartyRole: candidate.kind === 'debit' ? ('recipient' as const) : ('sender' as const) }
+        : {}),
+      ...(candidate.receivedAt ? { receivedAt: candidate.receivedAt } : {}),
+      ...(candidate.timeSource ? { timeSource: candidate.timeSource } : {}),
+    };
 
-    return {
+    const transaction: Transaction = {
       id: this.newId(),
       type: transactionTypeFor(candidate),
       amount: candidate.amount,
       category: categoryFor(candidate),
       date: candidate.date,
       ...(candidate.time ? { time: candidate.time } : {}),
-      description: describe(candidate),
+      description: describeSmsTransaction(candidate),
       ...(candidate.paymentMethod ? { paymentMethod: candidate.paymentMethod } : {}),
-      ...(notes ? { notes } : {}),
+      notes: NOTES_NEEDED,
+      ...(candidate.counterparty ? { merchant: candidate.counterparty } : {}),
+      ...(tripId ? { tripId } : {}),
       source: 'sms',
       importKey: keyForImport,
+      importDetails: details,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
+    // Same ordering key the repository maintains, so imports appear in the paginated list.
+    transaction.sortKey = transactionSortKey(transaction);
+    return transaction;
   }
 }
 
-/** Only well-known merchants get a category; everything else is "Other" rather than a guess. */
+/** Only well-known merchants get a category; everything else is "Others" rather than a guess. */
 const MERCHANT_CATEGORIES: { pattern: RegExp; category: string }[] = [
   { pattern: /swiggy|zomato|domino|mcdonald|kfc|starbucks|blinkit|zepto|bigbasket|instamart/i, category: 'Food' },
   { pattern: /\buber\b|\bola\b|rapido|irctc|redbus|metro|fastag|petrol|fuel|indian ?oil|hpcl|bpcl/i, category: 'Transportation' },
-  { pattern: /amazon|flipkart|myntra|ajio|meesho|nykaa|tata ?cliq|reliance ?digital|croma/i, category: 'Shopping' },
-  { pattern: /electricity|airtel|\bjio\b|vodafone|\bvi\b|bsnl|broadband|recharge|bescom|tneb|gas bill|water bill/i, category: 'Bills' },
-  { pattern: /netflix|spotify|hotstar|prime video|bookmyshow|youtube/i, category: 'Entertainment' },
-  { pattern: /apollo|pharmeasy|1mg|netmeds|hospital|clinic|pharmacy/i, category: 'Health' },
+  { pattern: /reliance ?digital|croma/i, category: 'Shopping (Electronics)' },
+  { pattern: /myntra|ajio/i, category: 'Shopping (Clothes)' },
+  { pattern: /amazon|flipkart|meesho|nykaa|tata ?cliq/i, category: 'Shopping (Others)' },
+  { pattern: /electricity|bescom|tneb/i, category: 'Electricity Bills' },
+  { pattern: /airtel|\bjio\b|vodafone|\bvi\b|bsnl|recharge/i, category: 'Mobile Recharge' },
+  { pattern: /hospital|clinic/i, category: 'Hospital Bills' },
+  { pattern: /apollo|pharmeasy|1mg|netmeds|pharmacy/i, category: 'Health Care' },
 ];
 
 function categoryFor(candidate: SmsTransactionCandidate): string {
   if (candidate.kind === 'refund') return 'Refund';
+  // Income keeps the income list's "Other"; expenses use the expense list's "Others".
   if (candidate.kind === 'credit') return 'Other';
-  if (candidate.isAtmWithdrawal) return 'Other';
+  if (candidate.isAtmWithdrawal) return 'Others';
   const name = candidate.counterparty ?? '';
-  return MERCHANT_CATEGORIES.find((m) => m.pattern.test(name))?.category ?? 'Other';
+  return MERCHANT_CATEGORIES.find((m) => m.pattern.test(name))?.category ?? 'Others';
 }
 
-function describe(candidate: SmsTransactionCandidate): string {
-  const via = candidate.paymentMethod === 'UPI' ? 'UPI ' : candidate.paymentMethod?.endsWith('Card') ? 'Card ' : '';
-  if (candidate.kind === 'refund') return candidate.counterparty ? `Refund from ${candidate.counterparty}` : 'Refund';
-  if (candidate.kind === 'credit') return candidate.counterparty ? `Received from ${candidate.counterparty}` : 'Money received';
-  if (candidate.isAtmWithdrawal) return 'ATM withdrawal';
-  return candidate.counterparty ? `${via}payment to ${candidate.counterparty}` : `${via}payment`.replace(/^./, (c) => c.toUpperCase());
+const RAILS = new Set(['IMPS', 'NEFT', 'RTGS']);
+
+/**
+ * "UPI payment of ₹450 to Swiggy", "IMPS transfer of ₹5,000 to Rahul",
+ * "Debit card payment of ₹1,250 at Amazon", "NEFT credit of ₹85,000 from ACME".
+ * Bank SMS amounts are rupees, so the rupee sign is used whatever the app currency.
+ * Only stated facts: no payee is named when the message doesn't name one.
+ */
+export function describeSmsTransaction(candidate: SmsTransactionCandidate): string {
+  const amount = `₹${candidate.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const who = candidate.counterparty;
+  const mode = candidate.mode ?? (candidate.paymentMethod === 'Bank Transfer' ? undefined : candidate.paymentMethod);
+
+  if (candidate.kind === 'refund') return who ? `Refund of ${amount} from ${who}` : `Refund of ${amount}`;
+
+  if (candidate.kind === 'credit') {
+    const label = mode && mode !== 'ATM' ? `${mode} credit` : 'Credit';
+    return who ? `${label} of ${amount} from ${who}` : `${label} of ${amount}`;
+  }
+
+  if (candidate.isAtmWithdrawal || mode === 'ATM') return `ATM withdrawal of ${amount}`;
+  if (mode === 'Debit Card' || mode === 'Credit Card') {
+    const label = mode === 'Debit Card' ? 'Debit card' : 'Credit card';
+    return who ? `${label} payment of ${amount} at ${who}` : `${label} payment of ${amount}`;
+  }
+  if (mode && RAILS.has(mode)) return who ? `${mode} transfer of ${amount} to ${who}` : `${mode} transfer of ${amount}`;
+  const label = mode === 'UPI' ? 'UPI payment' : mode === 'Net Banking' ? 'Net banking payment' : 'Payment';
+  return who ? `${label} of ${amount} to ${who}` : `${label} of ${amount}`;
 }
 
 export function isValidCandidate(c: SmsTransactionCandidate): boolean {
@@ -321,6 +415,11 @@ export function isValidCandidate(c: SmsTransactionCandidate): boolean {
 
 function isUsableMessage(sms: RawSms): boolean {
   return !!sms && typeof sms.body === 'string' && sms.body.length > 0 && sms.body.length < 2000;
+}
+
+function errorCode(err: unknown): string | undefined {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : undefined;
 }
 
 function shiftDay(date: string, days: number): string {

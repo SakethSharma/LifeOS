@@ -253,3 +253,33 @@
   font-size: 0.8125rem;
   text-decoration: underline;
 }
+
+.sms-error {
+  color: var(--error);
+}
+
+.sms-help {
+  margin-top: 12px;
+  font-size: 0.85rem;
+
+  summary {
+    cursor: pointer;
+    font-weight: 600;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+  }
+
+  ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 6px;
+    color: var(--text-secondary);
+    line-height: 1.45;
+  }
+}
+
+.sms-reset .link-btn + .link-btn {
+  margin-left: 16px;
+}

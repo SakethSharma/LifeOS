@@ -1,14 +1,21 @@
 import { Component, inject, computed, signal, OnInit } from "@angular/core";
-import { Router } from "@angular/router";
+import { Router, RouterLink } from "@angular/router";
 import { TransactionService } from "../../core/services/transaction.service";
 import { SettingsService } from "../../core/services/settings.service";
 import { AnalyticsService } from "../../core/services/analytics.service";
 import { DemoDataService } from "../../core/services/demo-data.service";
+import { TripService } from "../../core/services/trip.service";
+import { ThemeService } from "../../core/services/theme.service";
 import {
   DateRangePreset,
   DATE_RANGE_PRESETS,
 } from "../../core/models/settings.model";
+import { EXPENSE_CATEGORIES, Transaction } from "../../core/models/transaction.model";
 import { getDateRange } from "../../core/utilities/date.util";
+import { toDateString } from "../../core/utilities/format.util";
+import { buildCategoryBreakdown } from "../../core/utilities/analytics.util";
+import { categoryColor } from "../../core/utilities/category-colors";
+import { formatDayMonYear } from "../../core/utilities/trip.util";
 import {
   ChartComponent,
   ChartSeries,
@@ -16,6 +23,9 @@ import {
 import { EmptyStateComponent } from "../../shared/components/empty-state/empty-state.component";
 import { PageHeaderComponent } from "../../shared/components/page-header/page-header.component";
 import { ConfirmDialogComponent } from "../../shared/components/confirm-dialog/confirm-dialog.component";
+import { CollapsibleSectionComponent } from "../../shared/components/collapsible-section/collapsible-section.component";
+import { DateFieldComponent } from "../../shared/components/date-field/date-field.component";
+import { TransactionFormDialogComponent } from "../../shared/components/transaction-form-dialog/transaction-form-dialog.component";
 import {
   SelectComponent,
   SelectOption,
@@ -23,16 +33,24 @@ import {
 import { CurrencyFormatPipe } from "../../shared/pipes/currency-format.pipe";
 import { DateFormatPipe } from "../../shared/pipes/date-format.pipe";
 
+export type TrendMonths = 3 | 6 | 12;
+const TOP_CATEGORIES = 5;
+const RECENT_COUNT = 10;
+
 @Component({
   selector: "app-dashboard",
   standalone: true,
   templateUrl: "./dashboard.component.html",
   styleUrl: "./dashboard.component.scss",
   imports: [
+    RouterLink,
     ChartComponent,
     EmptyStateComponent,
     PageHeaderComponent,
     ConfirmDialogComponent,
+    CollapsibleSectionComponent,
+    DateFieldComponent,
+    TransactionFormDialogComponent,
     SelectComponent,
     CurrencyFormatPipe,
     DateFormatPipe,
@@ -43,6 +61,8 @@ export class DashboardComponent implements OnInit {
   private settingsService = inject(SettingsService);
   private analyticsService = inject(AnalyticsService);
   private demoData = inject(DemoDataService);
+  private tripService = inject(TripService);
+  private theme = inject(ThemeService);
   private router = inject(Router);
 
   transactions = this.transactionService.transactions;
@@ -51,10 +71,15 @@ export class DashboardComponent implements OnInit {
   loadingDemo = signal(false);
   removingDemo = signal(false);
   showRemoveDemoConfirm = signal(false);
+  addOpen = signal(false);
 
   hasDemoData = this.transactionService.hasDemoData;
 
+  // ---- Range -----------------------------------------------------------------------
   selectedPreset = signal<DateRangePreset>("this_month");
+  /** Custom range bounds ("YYYY-MM-DD"), used when the preset is "custom". */
+  customStart = signal(toDateString(new Date(new Date().getFullYear(), new Date().getMonth(), 1)));
+  customEnd = signal(toDateString(new Date()));
 
   presetOptions: SelectOption[] = DATE_RANGE_PRESETS.map((preset) => ({
     value: preset.value,
@@ -63,78 +88,86 @@ export class DashboardComponent implements OnInit {
 
   symbol = this.settingsService.currencySymbol;
 
-  dateRange = computed(() => getDateRange(this.selectedPreset()));
+  dateRange = computed(() =>
+    getDateRange(this.selectedPreset(), this.customStart(), this.customEnd()),
+  );
 
-  dateRangeLabel = computed(() => this.dateRange().label);
-
-  filteredTransactions = computed(() => {
+  dateRangeLabel = computed(() => {
     const range = this.dateRange();
-
-    return this.analyticsService.getFiltered(this.transactions(), range);
+    if (this.selectedPreset() !== "all") return range.label;
+    // "All": show the span the data actually covers.
+    const dates = this.transactions().map((t) => t.date).sort();
+    return dates.length
+      ? `All Time · ${formatDayMonYear(dates[0])} --> ${formatDayMonYear(dates[dates.length - 1])}`
+      : "All Time";
   });
+
+  filteredTransactions = computed(() =>
+    this.selectedPreset() === "all"
+      ? this.transactions()
+      : this.analyticsService.getFiltered(this.transactions(), this.dateRange()),
+  );
 
   summary = computed(() =>
     this.analyticsService.getSummary(this.filteredTransactions()),
   );
 
+  // ---- Income vs Expenses ------------------------------------------------------------
+  trendMonths = signal<TrendMonths>(3);
+  readonly trendOptions: TrendMonths[] = [3, 6, 12];
+
   monthlyData = computed(() =>
-    this.analyticsService.getMonthly(this.transactions(), 6),
+    this.analyticsService.getMonthly(this.transactions(), this.trendMonths()),
   );
 
-  monthlyLabels = computed(() =>
-    this.monthlyData().map((month) => month.label),
-  );
+  monthlyLabels = computed(() => this.monthlyData().map((month) => month.label));
 
   monthlySeries = computed<ChartSeries[]>(() => [
-    {
-      name: "Income",
-      data: this.monthlyData().map((month) => month.income),
-    },
-    {
-      name: "Expenses",
-      data: this.monthlyData().map((month) => month.expenses),
-    },
+    { name: "Income", data: this.monthlyData().map((month) => month.income) },
+    { name: "Expenses", data: this.monthlyData().map((month) => month.expenses) },
   ]);
-
-  categoryData = computed(() => {
-    const expenses = this.filteredTransactions().filter(
-      (transaction) => transaction.type === "expense",
-    );
-
-    return this.analyticsService.getCategories(expenses);
-  });
-
-  categoryLabels = computed(() =>
-    this.categoryData().map((category) => category.category),
-  );
-
-  categorySeries = computed<ChartSeries[]>(() => [
-    {
-      name: "Expenses",
-      data: this.categoryData().map((category) => category.amount),
-    },
-  ]);
-
-  trendLabels = computed(() => this.monthlyData().map((month) => month.label));
 
   trendSeries = computed<ChartSeries[]>(() => [
-    {
-      name: "Expenses",
-      data: this.monthlyData().map((month) => month.expenses),
-    },
+    { name: "Expenses", data: this.monthlyData().map((month) => month.expenses) },
   ]);
 
-  topCategories = computed(() => this.categoryData().slice(0, 5));
-
-  recentTransactions = computed(() =>
-    this.analyticsService.getRecent(this.filteredTransactions(), 8),
-  );
-
-  // The 6-month charts ignore the selected range, so they can be empty even
-  // when the range has transactions (e.g. "This Year" with only old data).
   hasMonthlyData = computed(() =>
     this.monthlyData().some((month) => month.income > 0 || month.expenses > 0),
   );
+
+  // ---- Expense categories --------------------------------------------------------------
+  showAllCategories = signal(false);
+
+  categoryRows = computed(() => {
+    const dark = this.theme.isDark();
+    return buildCategoryBreakdown(this.filteredTransactions(), EXPENSE_CATEGORIES).map((row) => ({
+      ...row,
+      color: categoryColor(row.category, dark),
+    }));
+  });
+
+  visibleCategoryRows = computed(() =>
+    this.showAllCategories() ? this.categoryRows() : this.categoryRows().slice(0, TOP_CATEGORIES),
+  );
+
+  /** Bar length is relative to the largest category so small shares stay visible. */
+  maxCategoryAmount = computed(() => Math.max(0, ...this.categoryRows().map((r) => r.amount)));
+
+  hasExpenses = computed(() => this.summary().totalExpenses > 0);
+
+  // ---- Recent & trips ---------------------------------------------------------------------
+  recentTransactions = computed(() =>
+    this.analyticsService.getRecent(this.filteredTransactions(), RECENT_COUNT),
+  );
+
+  tripsOpen = signal(false);
+  trips = computed(() => this.tripService.trips().slice(0, 3));
+  tripCount = computed(() => this.tripService.trips().length);
+  tripSpend = computed(() => {
+    const map = new Map<string, number>();
+    for (const trip of this.trips()) map.set(trip.id, this.tripService.financials(trip).totalExpenses);
+    return map;
+  });
 
   ngOnInit(): void {
     const settings = this.settingsService.current;
@@ -148,8 +181,37 @@ export class DashboardComponent implements OnInit {
     this.selectedPreset.set(preset);
   }
 
+  setCustomStart(value: string): void {
+    this.customStart.set(value);
+    if (value > this.customEnd()) this.customEnd.set(value);
+  }
+
+  setCustomEnd(value: string): void {
+    this.customEnd.set(value);
+    if (value < this.customStart()) this.customStart.set(value);
+  }
+
+  formatTripDate(date: string | undefined): string {
+    return date ? formatDayMonYear(date) : "Ongoing";
+  }
+
+  barWidth(amount: number): number {
+    const max = this.maxCategoryAmount();
+    return max > 0 ? (amount / max) * 100 : 0;
+  }
+
   addTransaction(): void {
-    this.router.navigate(["/transactions"]);
+    this.addOpen.set(true);
+  }
+
+  /** Saved once by the dialog; then show it on the Transactions page. */
+  onTransactionAdded(tx: Transaction): void {
+    this.addOpen.set(false);
+    void this.router.navigate(["/transactions"], { queryParams: { highlight: tx.id, added: 1 } });
+  }
+
+  openTransaction(tx: Transaction): void {
+    void this.router.navigate(["/transactions", tx.id]);
   }
 
   viewAllTransactions(): void {

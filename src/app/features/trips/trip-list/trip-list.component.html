@@ -1,0 +1,90 @@
+<app-page-header title="Trips" subtitle="Budgets, balances and memories for every trip">
+  <button class="btn btn-sm" (click)="creating.set(true)">New Trip</button>
+</app-page-header>
+
+@if (allTrips().length > 0) {
+  <div class="toolbar">
+    <input
+      type="search"
+      class="form-control search"
+      placeholder="Search title, location or member…"
+      aria-label="Search trips"
+      [ngModel]="search()"
+      (ngModelChange)="search.set($event)"
+    />
+    <div class="segmented" role="group" aria-label="Trip status">
+      @for (o of statusOptions; track o.value) {
+        <button type="button" [attr.aria-pressed]="status() === o.value" (click)="status.set(o.value)">{{ o.label }}</button>
+      }
+    </div>
+  </div>
+}
+
+@if (error(); as e) {
+  <div class="notice notice-error mb-4" role="alert">{{ e }}</div>
+}
+
+@if (!loaded()) {
+  @for (row of [1, 2]; track row) {
+    <div class="skeleton trip-skeleton" aria-hidden="true"></div>
+  }
+} @else if (allTrips().length === 0) {
+  <div class="card">
+    <app-empty-state
+      title="No trips yet"
+      message="Create a trip to track cash and online balances, tag its spending, and keep its memories in one place."
+      icon="calendar"
+    >
+      <div action><button class="btn" (click)="creating.set(true)">Create your first trip</button></div>
+    </app-empty-state>
+  </div>
+} @else if (trips().length === 0) {
+  <div class="card">
+    <app-empty-state title="No matching trips" message="Try another search or status." icon="search" />
+  </div>
+} @else {
+  <ul class="trip-grid" role="list">
+    @for (trip of trips(); track trip.id) {
+      @let f = money().get(trip.id);
+      <li>
+        <a class="trip-card card" [routerLink]="['/trips', trip.id]">
+          <div class="trip-top">
+            <div class="trip-names">
+              <h2 class="trip-title">{{ trip.title }}</h2>
+              @if (trip.location) {
+                <span class="trip-loc">📍 {{ trip.location }}</span>
+              }
+            </div>
+            <span class="status-badge" [class.is-active]="trip.status === 'active'">{{ trip.status === "active" ? "Active" : "Completed" }}</span>
+          </div>
+
+          <p class="trip-dates">{{ dateText(trip) }}</p>
+
+          @if (f) {
+            <dl class="trip-figures">
+              <div>
+                <dt>Spent</dt>
+                <dd class="text-expense">{{ f.totalExpenses | currencyFormat: symbol() }}</dd>
+              </div>
+              <div>
+                <dt>Cash · start → {{ trip.status === "active" ? "now" : "final" }}</dt>
+                <dd>{{ f.initialCash | currencyFormat: symbol() }} → {{ f.expectedCash | currencyFormat: symbol() }}</dd>
+              </div>
+              <div>
+                <dt>Online · start → {{ trip.status === "active" ? "now" : "final" }}</dt>
+                <dd>{{ f.initialOnline | currencyFormat: symbol() }} → {{ f.expectedOnline | currencyFormat: symbol() }}</dd>
+              </div>
+            </dl>
+            <p class="trip-foot">
+              {{ f.transactionCount }} {{ f.transactionCount === 1 ? "transaction" : "transactions" }}
+            </p>
+          }
+        </a>
+      </li>
+    }
+  </ul>
+}
+
+@if (creating()) {
+  <app-trip-form-dialog (saved)="onCreated($event)" (closed)="creating.set(false)" />
+}

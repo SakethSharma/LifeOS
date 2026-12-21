@@ -38,6 +38,33 @@ export const routes: Routes = [
       },
 
       {
+        path: "transactions/:id",
+        loadComponent: () =>
+          import(
+            "./features/transactions/transaction-detail/transaction-detail.component"
+          ).then((m) => m.TransactionDetailComponent),
+        title: "Transaction receipt — LifeOS",
+      },
+
+      {
+        path: "trips",
+        loadComponent: () =>
+          import("./features/trips/trip-list/trip-list.component").then(
+            (m) => m.TripListComponent,
+          ),
+        title: "Trips — LifeOS",
+      },
+
+      {
+        path: "trips/:id",
+        loadComponent: () =>
+          import("./features/trips/trip-detail/trip-detail.component").then(
+            (m) => m.TripDetailComponent,
+          ),
+        title: "Trip — LifeOS",
+      },
+
+      {
         path: "ai-insights",
         loadComponent: () =>
           import("./features/ai-insights/ai-insights.component").then(

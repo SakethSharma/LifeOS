@@ -9,6 +9,14 @@
  *  - logs carry only route, provider, error code, HTTP status and duration —
  *    never headers, bodies, prompts, context, or keys;
  *  - error responses carry only a code, never provider text.
+ *
+ * Two deployments run this code (see README → "Android AI backend"):
+ *  - the private website (LIFEOS_SITE_ROLE unset): called same-origin by the
+ *    browser app, behind Netlify site protection — unchanged;
+ *  - the API-only site (LIFEOS_SITE_ROLE=api): called by the Android app. Every
+ *    route needs the owner access code (only its SHA-256 is configured, and it
+ *    fails closed when that is missing), CORS allows only the Android app, and
+ *    sealed credentials expire.
  */
 import type {
   AiChatTurn,
@@ -19,11 +27,14 @@ import type {
   AiProviderId,
 } from '../../src/app/core/ai/ai-contract';
 import {
+  AI_ACCESS_HEADER,
   AI_CREDENTIAL_HEADER,
   AI_LIMITS,
   isAiProviderId,
   isValidModelId,
+  isWellFormedAccessCode,
   maskApiKey,
+  normalizeApiKeyInput,
   unsupportedAttachmentKinds,
 } from '../../src/app/core/ai/ai-contract';
 import { isUsableSecret, openCredential, sealCredential } from './credential-seal';
@@ -32,11 +43,19 @@ import type { CompletionMessage } from './providers/provider';
 import { ProviderFailure } from './providers/provider';
 import { getProvider } from './providers/registry';
 
+export type AiSiteRole = 'app' | 'api';
+
 export interface AiBackendEnv {
   credentialSecret: string | undefined;
   timeoutMs: number;
   models: Record<AiProviderId, string>;
   allowedOrigins: string[];
+  /** 'api' = the API-only site the Android app calls; 'app' = the website (default). */
+  siteRole: AiSiteRole;
+  /** Lowercase hex SHA-256 of the owner access code; undefined when unset or malformed. */
+  accessCodeHash: string | undefined;
+  /** Sealed credentials older than this are refused; null = no limit (the website). */
+  credentialMaxAgeMs: number | null;
 }
 
 export type SafeLogFields = Record<string, string | number | undefined>;
@@ -45,9 +64,15 @@ export interface AiBackendDeps {
   env: AiBackendEnv;
   fetch: typeof fetch;
   log: (event: string, fields: SafeLogFields) => void;
+  /** Clock for credential issue/expiry; tests pass a fixed one. */
+  now?: () => number;
 }
 
 const DEFAULT_ALLOWED_ORIGINS = ['https://localhost', 'capacitor://localhost', 'http://localhost'];
+/** The API-only site serves only the Android app, whose web view runs at https://localhost. */
+const API_SITE_ALLOWED_ORIGINS = ['https://localhost'];
+const DEFAULT_API_CREDENTIAL_MAX_AGE_DAYS = 90;
+const DAY_MS = 86_400_000;
 const MAX_BODY_BYTES = 6_000_000;
 const SUPPORTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
@@ -57,6 +82,9 @@ export function readBackendEnv(source: Record<string, string | undefined>): AiBa
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
+  const siteRole: AiSiteRole = source['LIFEOS_SITE_ROLE']?.trim() === 'api' ? 'api' : 'app';
+  const accessCodeHash = source['AI_ACCESS_CODE_SHA256']?.trim().toLowerCase();
+  const maxAgeDays = Number(source['AI_CREDENTIAL_MAX_AGE_DAYS']);
 
   return {
     credentialSecret: source['AI_CREDENTIAL_SECRET'],
@@ -66,7 +94,13 @@ export function readBackendEnv(source: Record<string, string | undefined>): AiBa
       gemini: source['AI_GEMINI_MODEL']?.trim() || 'gemini-flash-latest',
       anthropic: source['AI_ANTHROPIC_MODEL']?.trim() || 'claude-haiku-4-5-20251001',
     },
-    allowedOrigins: [...DEFAULT_ALLOWED_ORIGINS, ...extraOrigins],
+    allowedOrigins: [...(siteRole === 'api' ? API_SITE_ALLOWED_ORIGINS : DEFAULT_ALLOWED_ORIGINS), ...extraOrigins],
+    siteRole,
+    accessCodeHash: accessCodeHash && /^[0-9a-f]{64}$/.test(accessCodeHash) ? accessCodeHash : undefined,
+    credentialMaxAgeMs:
+      siteRole === 'api'
+        ? (Number.isFinite(maxAgeDays) && maxAgeDays >= 1 && maxAgeDays <= 365 ? maxAgeDays : DEFAULT_API_CREDENTIAL_MAX_AGE_DAYS) * DAY_MS
+        : null,
   };
 }
 
@@ -94,7 +128,7 @@ class RequestFailure extends Error {
 export function handleConnect(request: Request, deps: AiBackendDeps): Promise<Response> {
   return route('connect', request, deps, async (body) => {
     const provider = requireProvider(body);
-    const apiKey = typeof body['apiKey'] === 'string' ? body['apiKey'].trim() : '';
+    const apiKey = typeof body['apiKey'] === 'string' ? normalizeApiKeyInput(body['apiKey']) : '';
 
     if (!apiKey) {
       throw new RequestFailure('NOT_CONFIGURED', 400);
@@ -118,7 +152,7 @@ export function handleConnect(request: Request, deps: AiBackendDeps): Promise<Re
       verifyErrorCode = err.code;
     }
 
-    const credential = await sealCredential({ provider, apiKey }, secret);
+    const credential = await sealCredential({ provider, apiKey }, secret, now(deps));
 
     return {
       status: 200,
@@ -217,10 +251,86 @@ export function handleExtract(request: Request, deps: AiBackendDeps): Promise<Re
       ),
       model,
       request,
+      taskConfig.timeoutMs,
     );
 
     return { status: 200, body: { success: true, provider, message: reply } };
   });
+}
+
+/**
+ * GET (or POST) /api/ai/health — for the app's connection check. Reports only
+ * configuration facts, never values: which deployment this is, whether the
+ * credential secret and the access-code hash are set, and (when the request
+ * carries one) whether its access code is accepted. No provider is called, no
+ * key or body is read. Works without the access code so the app can tell
+ * "wrong code" from "wrong address".
+ */
+export async function handleHealth(request: Request, deps: AiBackendDeps): Promise<Response> {
+  const cors = corsHeaders(request, deps.env.allowedOrigins);
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: cors });
+  }
+
+  const headers = { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' };
+
+  if (request.method !== 'GET' && request.method !== 'POST') {
+    return new Response(JSON.stringify({ success: false, errorCode: 'INVALID_REQUEST' }), { status: 405, headers });
+  }
+
+  const accessRequired = deps.env.siteRole === 'api';
+  const accessConfigured = !!deps.env.accessCodeHash;
+  const sent = request.headers.get(AI_ACCESS_HEADER)?.trim() ?? '';
+  let accessOk: boolean | null = null;
+
+  if (accessRequired && accessConfigured && sent) {
+    accessOk = isWellFormedAccessCode(sent) && constantTimeEqual(await sha256Hex(sent), deps.env.accessCodeHash!);
+  }
+
+  deps.log('route=health', { status: 200, ms: 0 });
+
+  return new Response(
+    JSON.stringify({
+      success: true,
+      service: 'lifeos-ai',
+      siteRole: deps.env.siteRole,
+      credentialSecretConfigured: isUsableSecret(deps.env.credentialSecret),
+      accessRequired,
+      accessConfigured,
+      accessOk,
+    }),
+    { status: 200, headers },
+  );
+}
+
+/** Every backend route, by the last segment of /api/ai/<name>. */
+export const AI_ROUTE_HANDLERS = {
+  health: handleHealth,
+  connect: handleConnect,
+  test: handleTest,
+  models: handleModels,
+  chat: handleChat,
+  extract: handleExtract,
+} as const;
+
+/** Single entry point for the one Netlify function serving all /api/ai/* routes. */
+export function handleAiRequest(request: Request, deps: AiBackendDeps): Promise<Response> {
+  const name = new URL(request.url).pathname.replace(/\/+$/, '').split('/').pop() ?? '';
+  const handler = Object.prototype.hasOwnProperty.call(AI_ROUTE_HANDLERS, name)
+    ? AI_ROUTE_HANDLERS[name as keyof typeof AI_ROUTE_HANDLERS]
+    : null;
+
+  if (handler) {
+    return handler(request, deps);
+  }
+
+  return Promise.resolve(
+    new Response(JSON.stringify({ success: false, errorCode: 'INVALID_REQUEST' }), {
+      status: 404,
+      headers: { ...corsHeaders(request, deps.env.allowedOrigins), 'content-type': 'application/json', 'cache-control': 'no-store' },
+    }),
+  );
 }
 
 // ---- Plumbing ---------------------------------------------------------------
@@ -245,6 +355,9 @@ async function route(
     if (request.method !== 'POST') {
       throw new RequestFailure('INVALID_REQUEST', 405);
     }
+
+    // Before the body is even read: nothing else runs without the access code.
+    await requireAccess(request, deps);
 
     const body = await readBody(request);
     provider = isAiProviderId(body['provider']) ? body['provider'] : undefined;
@@ -332,6 +445,48 @@ function requireProvider(body: Record<string, unknown>): AiProviderId {
   return body['provider'];
 }
 
+function now(deps: AiBackendDeps): number {
+  return deps.now ? deps.now() : Date.now();
+}
+
+/**
+ * API-only site: the request must carry the owner access code. Compared as
+ * SHA-256 digests in constant time. Fails closed when the hash isn't configured.
+ * The website (siteRole 'app') never checks it.
+ */
+async function requireAccess(request: Request, deps: AiBackendDeps): Promise<void> {
+  if (deps.env.siteRole !== 'api') {
+    return;
+  }
+
+  const expected = deps.env.accessCodeHash;
+
+  if (!expected) {
+    deps.log('config', { problem: 'AI_ACCESS_CODE_SHA256 missing or not 64 hex characters' });
+    throw new RequestFailure('SERVER_ERROR', 500);
+  }
+
+  const code = request.headers.get(AI_ACCESS_HEADER)?.trim() ?? '';
+
+  if (!isWellFormedAccessCode(code) || !constantTimeEqual(await sha256Hex(code), expected)) {
+    throw new RequestFailure('ACCESS_DENIED', 401);
+  }
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Both inputs are 64-character hex digests; the loop never exits early. */
+function constantTimeEqual(a: string, b: string): boolean {
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
 function requireSecret(deps: AiBackendDeps): string {
   if (!isUsableSecret(deps.env.credentialSecret)) {
     deps.log('config', { problem: 'AI_CREDENTIAL_SECRET missing or shorter than 32 characters' });
@@ -354,11 +509,17 @@ async function requireCredential(
   }
 
   const secret = requireSecret(deps);
-  const opened = await openCredential(token, secret);
+  const opened = await openCredential(token, secret, { maxAgeMs: deps.env.credentialMaxAgeMs, now: now(deps) });
 
-  // A token that no longer opens (tampered, or the secret was rotated) or that
-  // was sealed for another provider must be re-entered — same as a bad key.
-  if (!opened || opened.provider !== provider) {
+  // A token that no longer opens (expired, tampered, or the secret was
+  // rotated) must be re-entered, but that says nothing about the key itself:
+  // report it as such, so a correct key isn't blamed. A token sealed for
+  // another provider is a wrong key for this request.
+  if (!opened) {
+    throw new RequestFailure('CREDENTIAL_EXPIRED', 401);
+  }
+
+  if (opened.provider !== provider) {
     throw new RequestFailure('INVALID_KEY', 401);
   }
 
@@ -371,6 +532,8 @@ async function withTimeout<T>(
   run: (call: { fetch: typeof fetch; signal: AbortSignal; model: string }) => Promise<T>,
   model?: string,
   request?: Request,
+  /** Longer limit for tasks that write a lot (never shorter than the configured one). */
+  timeoutOverrideMs?: number,
 ): Promise<T> {
   const controller = new AbortController();
   // The app stopped waiting (user tapped Stop): stop the provider call too, where the runtime reports it.
@@ -379,7 +542,7 @@ async function withTimeout<T>(
   request?.signal.addEventListener('abort', onClientGone, { once: true });
   const timer = setTimeout(
     () => controller.abort(new DOMException('Provider request timed out', 'TimeoutError')),
-    deps.env.timeoutMs,
+    Math.max(deps.env.timeoutMs, timeoutOverrideMs ?? 0),
   );
 
   try {
@@ -531,8 +694,8 @@ function corsHeaders(request: Request, allowedOrigins: string[]): Record<string,
 
   return {
     'access-control-allow-origin': origin,
-    'access-control-allow-methods': 'POST, OPTIONS',
-    'access-control-allow-headers': `content-type, ${AI_CREDENTIAL_HEADER}`,
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': `content-type, ${AI_CREDENTIAL_HEADER}, ${AI_ACCESS_HEADER}`,
     'access-control-max-age': '600',
     vary: 'Origin',
   };

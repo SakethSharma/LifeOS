@@ -3,8 +3,11 @@ package com.sakethsharma.lifeos.sms;
 import android.Manifest;
 import android.content.ContentResolver;
 import android.content.Intent;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.provider.Telephony;
 
@@ -24,9 +27,14 @@ import com.getcapacitor.annotation.Permission;
  * Messages are returned to the app's own web view on this phone; nothing is
  * logged or sent anywhere from here.
  *
- * Isolated on purpose: removing this file, its registration in MainActivity
- * and the READ_SMS line in AndroidManifest.xml disables the feature for a
- * build that must not request SMS access (e.g. a Google Play build).
+ * New messages: while LifeOS is running, a ContentObserver on the SMS
+ * provider tells the web view "the inbox changed" (no content, no sender) so
+ * it can run its incremental scan. This needs only READ_SMS — LifeOS does not
+ * request RECEIVE_SMS and has no background receiver: messages that arrive
+ * while the app is closed are picked up by the scan when it next opens.
+ *
+ * Only the "smsImport" build flavor contains this class (see
+ * android/app/build.gradle); the "standard" flavor has no SMS code or permission.
  */
 @CapacitorPlugin(
     name = "SmsInbox",
@@ -36,6 +44,12 @@ public class SmsInboxPlugin extends Plugin {
 
     private static final int MAX_LIMIT = 500;
     private static final int MAX_BODY_CHARS = 2000;
+    /** Providers write in bursts (multi-part SMS, status updates): wait for quiet. */
+    private static final long CHANGE_DEBOUNCE_MS = 4000L;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable notifyChanged = () -> notifyListeners("inboxChanged", new JSObject());
+    private ContentObserver observer;
 
     /**
      * Inbox messages with from <= date <= to (epoch ms), oldest first.
@@ -96,6 +110,55 @@ public class SmsInboxPlugin extends Plugin {
         JSObject result = new JSObject();
         result.put("messages", messages);
         call.resolve(result);
+    }
+
+    /**
+     * Starts telling the web view when the SMS inbox changes (debounced).
+     * Payload is empty on purpose: the web view reads new messages itself
+     * through query(), under the same permission check.
+     */
+    @PluginMethod
+    public void startWatching(PluginCall call) {
+        if (getPermissionState("sms") != PermissionState.GRANTED) {
+            call.reject("SMS permission not granted", "PERMISSION_DENIED");
+            return;
+        }
+        if (observer == null) {
+            observer = new ContentObserver(handler) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    handler.removeCallbacks(notifyChanged);
+                    handler.postDelayed(notifyChanged, CHANGE_DEBOUNCE_MS);
+                }
+            };
+            try {
+                getContext().getContentResolver().registerContentObserver(Telephony.Sms.CONTENT_URI, true, observer);
+            } catch (SecurityException e) {
+                observer = null;
+                call.reject("SMS permission not granted", "PERMISSION_DENIED");
+                return;
+            }
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stopWatching(PluginCall call) {
+        unregisterObserver();
+        call.resolve();
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        unregisterObserver();
+    }
+
+    private void unregisterObserver() {
+        handler.removeCallbacks(notifyChanged);
+        if (observer != null) {
+            getContext().getContentResolver().unregisterContentObserver(observer);
+            observer = null;
+        }
     }
 
     /** Opens LifeOS's page in Android Settings, for when the permission was permanently denied. */

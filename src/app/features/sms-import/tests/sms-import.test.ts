@@ -14,6 +14,7 @@ import type { SmsImportStore, SmsInbox, SmsPermission } from '../engine/sms-impo
 import { defaultSmsImportState } from '../models/sms-import.model';
 import type { RawSms, SmsClassification, SmsImportState, SmsMessageRecord } from '../models/sms-import.model';
 import type { Transaction } from '../../../core/models/transaction.model';
+import type { Trip } from '../../../core/models/trip.model';
 import { buildFinancialContext } from '../../../core/ai/financial-context.builder';
 
 const at = (iso: string) => new Date(iso).getTime();
@@ -233,6 +234,9 @@ class MemoryStore implements SmsImportStore {
     return n;
   }
   async reviewRecords() { return [...this.records.values()].filter((r) => r.status === 'review'); }
+  async recordsBetween(from: number, to: number) { return [...this.records.values()].filter((r) => r.smsDate >= from && r.smsDate <= to); }
+  trips: Trip[] = [];
+  async activeTrips() { return this.trips.filter((t) => t.status === 'active'); }
 }
 
 class FakeInbox implements SmsInbox {
@@ -427,4 +431,214 @@ test('25. AI unavailable: import works (no AI involved) and the AI context never
   for (const secret of ['1234', '612345670001', 'swiggy@ybl', 'ACME', 'A/c', 'Ref']) {
     assert.ok(!context.includes(secret), `AI context must not contain ${secret}`);
   }
+});
+
+// ---- Transaction intelligence (classification, extraction, integration) --------------
+
+import { describeSmsTransaction } from '../engine/sms-import.engine';
+import { isPersonalSender, statedTime, transactionDateTime } from '../utils/sms-parser.util';
+import { NOTES_NEEDED, needsNotes } from '../../../core/models/transaction.model';
+import { transactionSortKey } from '../../../core/repositories/transaction-migration';
+import { emptyTransactionQuery, matchesTransactionQuery } from '../../../core/utilities/transaction-query';
+import { buildReceiptModel } from '../../../core/utilities/receipt.util';
+import { buildTripSummaryInput } from '../../../core/ai/insight-payloads';
+import { computeTripFinancials } from '../../../core/utilities/trip.util';
+
+const tripFixture = (over: Partial<Trip> = {}): Trip => ({
+  id: 'trip-goa', title: 'Goa', startDate: '2026-10-01', startTime: '06:00', status: 'active',
+  initialCash: 0, initialOnline: 0, members: [], roadmap: [], memories: [], links: [],
+  createdAt: '', updatedAt: '', ...over,
+});
+
+test('SMS: UPI payment → mode, bank, payee, reference, readable description', () => {
+  const c = txn(classifySms(sms('Rs.450.00 debited from A/c XX1234 on 05-10-26 to VPA Swiggy (UPI Ref No 612345678911). -HDFC Bank', '2026-10-05T14:32:00', 'VM-HDFCBK')));
+  assert.equal(c.mode, 'UPI');
+  assert.equal(c.bank, 'HDFC Bank');
+  assert.equal(c.reference, '612345678911');
+  assert.equal(describeSmsTransaction(c), 'UPI payment of ₹450 to Swiggy');
+});
+
+test('SMS: bank debit by IMPS → "IMPS transfer of ₹5,000 to Rahul"', () => {
+  const c = txn(classifySms(sms('Your A/c XX5678 is debited for INR 5,000.00 on 05-Oct-26 by IMPS to Rahul. IMPS Ref No 628812345678.', '2026-10-05T10:00:00', 'AD-ICICIB')));
+  assert.equal(c.kind, 'debit');
+  assert.equal(c.mode, 'IMPS');
+  assert.equal(c.paymentMethod, 'Bank Transfer');
+  assert.equal(c.bank, 'ICICI Bank');
+  assert.equal(describeSmsTransaction(c), 'IMPS transfer of ₹5,000 to Rahul');
+});
+
+test('SMS: bank credit by NEFT → income with the sender named', () => {
+  const c = txn(classifySms(sms('INR 85,000.00 credited to A/c XX1234 on 01-10-26 by NEFT from ACME PVT LTD. Avl Bal INR 1,00,000', '2026-10-01T09:00:00', 'JM-SBIINB')));
+  assert.equal(c.kind, 'credit');
+  assert.equal(c.mode, 'NEFT');
+  assert.equal(c.bank, 'SBI');
+  assert.equal(c.amount, 85000);
+  assert.equal(describeSmsTransaction(c), 'NEFT credit of ₹85,000 from ACME PVT LTD');
+});
+
+test('SMS: credit card spend uses the time written in the message and keeps the receive time', () => {
+  const received = at('2026-12-20T14:40:00');
+  const c = txn(classifySms({ address: 'VK-HDFCBK', date: received, body: 'INR 1,250.00 spent on HDFC Bank Credit Card XX4321 at AMAZON on 2026-12-20:14:31:10. Avl Lmt: INR 50,000' }));
+  assert.equal(c.mode, 'Credit Card');
+  assert.equal(c.paymentMethod, 'Credit Card');
+  assert.equal(c.date, '2026-12-20');
+  assert.equal(c.time, '14:31', 'transaction time from the text, not the 14:40 receive time');
+  assert.equal(c.timeSource, 'message');
+  assert.equal(c.receivedAt, received);
+  assert.equal(c.amount, 1250, 'the available limit is not the transaction amount');
+  assert.equal(describeSmsTransaction(c), 'Credit card payment of ₹1,250 at AMAZON');
+});
+
+test('SMS: debit card purchase description', () => {
+  const c = txn(classifySms(sms('Rs 1,250 spent on your Debit Card XX9876 at Amazon on 05-10-26.', '2026-10-05T19:00:00', 'BZ-AXISBK')));
+  assert.equal(describeSmsTransaction(c), 'Debit card payment of ₹1,250 at Amazon');
+});
+
+test('SMS time parsing: 24h, seconds, AM/PM, ISO-with-time; never a stated time after the SMS arrived', () => {
+  assert.equal(statedTime('debited on 05-10-26 at 09:05'), '09:05');
+  assert.equal(statedTime('at 2:05 PM on 05-10-26'), '14:05');
+  assert.equal(statedTime('on 2026-12-20:14:31:10.'), '14:31');
+  assert.equal(statedTime('Rs 1,250.00 debited'), undefined);
+  const r = transactionDateTime('debited on 05-10-26 at 18:00', at('2026-10-05T09:00:00'));
+  assert.deepEqual(r, { date: '2026-10-05', time: '09:00', source: 'message' });
+  const earlier = transactionDateTime('debited on 03-10-26 at 18:00', at('2026-10-05T09:00:00'));
+  assert.deepEqual(earlier, { date: '2026-10-03', time: '18:00', source: 'message' });
+});
+
+test('SMS rejection: OTP, login code, promotion, reminder, balance enquiry, failed, pending', () => {
+  const cases: [string, string][] = [
+    ['482913 is the OTP for your transaction of Rs 2,500 at AMAZON. Valid 5 mins. Do not share.', 'otp'],
+    ['Use 7731 as your login verification code for NetBanking. Never share it.', 'otp'],
+    ['Flat 20% cashback up to Rs 500 on UPI payments! T&C apply.', 'promotion'],
+    ['Your credit card bill of Rs 12,400 is due on 15-10-26. Pay now to avoid charges.', 'reminder'],
+    ['Avl Bal in A/c XX1234 is Rs 42,000.00 as on 05-10-26.', 'balance_only'],
+    ['Transaction of Rs 900 at FLIPKART failed due to insufficient balance.', 'failed'],
+    ['Your account will be debited with Rs 1,499 on 10-10-26 for NETFLIX mandate.', 'pending'],
+  ];
+  for (const [body, reason] of cases) assert.equal(ignoredReason(classifySms(sms(body))), reason, body);
+});
+
+test('SMS: personal phone numbers are conversations, never transactions; bank ids and short codes are not', () => {
+  assert.equal(ignoredReason(classifySms(sms('Sent you Rs 500 to your account for dinner', '2026-10-05T10:00:00', '+919876543210'))), 'personal_sender');
+  assert.equal(ignoredReason(classifySms(sms('Rs 500 debited from A/c XX1234 to VPA a@okaxis UPI Ref 612345678000', '2026-10-05T10:00:00', '98765 43210'))), 'personal_sender');
+  assert.equal(isPersonalSender('VM-HDFCBK'), false);
+  assert.equal(isPersonalSender('57575'), false);
+});
+
+test('SMS: "debited" alone never creates a transaction; insufficient information goes to review', () => {
+  assert.equal(ignoredReason(classifySms(sms('Amount debited. Thank you for banking with us.'))), 'no_transaction');
+  const noRef = classifySms(sms('Rs 640 debited for your purchase today.'));
+  assert.equal(noRef.status, 'review', 'an amount and a debit word without account/card/UPI/reference is not imported automatically');
+});
+
+test('SMS integration: imported record has NOTES_NEEDED, sort key, details, and shows up in search/filters/receipt', async () => {
+  const { store, engine } = setup();
+  await engine.scan();
+  const t = store.transactions.find((x) => x.amount === 250)!;
+  assert.equal(t.notes, NOTES_NEEDED);
+  assert.ok(needsNotes(t));
+  assert.equal(t.sortKey, transactionSortKey(t), 'paginated list ordering key is set');
+  assert.equal(t.source, 'sms');
+  assert.equal(t.merchant, 'swiggy@ybl');
+  assert.equal(t.importDetails?.reference, '612345670001');
+  assert.equal(t.importDetails?.mode, 'UPI');
+  assert.equal(t.description, 'UPI payment of ₹250 to swiggy@ybl');
+
+  const q = { ...emptyTransactionQuery(), notesNeeded: true };
+  assert.ok(matchesTransactionQuery(t, q));
+  assert.ok(!matchesTransactionQuery({ ...t, notes: 'Lunch with team' }, q));
+  assert.ok(matchesTransactionQuery(t, { ...emptyTransactionQuery(), search: '612345670001' }), 'search finds the bank reference');
+  assert.ok(matchesTransactionQuery(t, { ...emptyTransactionQuery(), search: 'swiggy' }), 'search finds the imported description');
+
+  const receipt = buildReceiptModel(t, null, '₹');
+  assert.ok(receipt.rows.some((r) => r.label === 'Source' && r.value === 'Imported from bank SMS'));
+  assert.ok(receipt.rows.some((r) => r.label === 'Bank reference' && r.value === '612345670001'));
+  assert.ok(receipt.notes.every((n) => !n.value.includes(NOTES_NEEDED)), 'the marker is shown as a prompt, not raw');
+});
+
+test('SMS integration: a single active trip tags the import; overlapping trips are left for the user', async () => {
+  const one = setup();
+  one.store.trips = [tripFixture()];
+  await one.engine.scan();
+  assert.ok(one.store.transactions.filter((t) => t.date >= '2026-10-01').every((t) => t.tripId === 'trip-goa'));
+
+  const two = setup();
+  two.store.trips = [tripFixture(), tripFixture({ id: 'trip-work', title: 'Work' })];
+  const outcome = await two.engine.scan();
+  assert.equal(outcome.status, 'success');
+  assert.ok(two.store.transactions.every((t) => !t.tripId));
+  assert.ok(outcome.status === 'success' && (outcome.summary.tripAmbiguous ?? 0) > 0);
+});
+
+test('SMS dedup: bank alert + UPI app alert for the same payment → one transaction', async () => {
+  const { store, inbox, engine } = setup();
+  inbox.messages = [
+    sms('Rs.700.00 debited from A/c XX1234 on 06-10-26 to VPA cafe@ybl UPI Ref No 612399990001.', '2026-10-06T13:00:05', 'VM-HDFCBK'),
+    sms('Paid Rs 700 to cafe@ybl from A/c XX1234. UPI Ref 612399990001.', '2026-10-06T13:00:09', 'VM-PHONPE'),
+  ];
+  await engine.scan();
+  assert.equal(store.transactions.length, 1);
+});
+
+test('SMS dedup: the identical alert re-sent → one transaction, also across scans and app restarts', async () => {
+  const { store, inbox, engine, setNow } = setup('2026-10-06T14:00:00');
+  const body = 'Rs 320 spent on Debit Card XX9876 at CAFE on 06-10-26.';
+  inbox.messages = [sms(body, '2026-10-06T12:00:00', 'VM-AXISBK')];
+  await engine.scan();
+  inbox.messages.push(sms(body, '2026-10-06T12:20:00', 'VM-AXISBK'));
+  setNow('2026-10-06T15:00:00');
+  await engine.scan();
+  assert.equal(store.transactions.length, 1, 'records persist in the store, so a later scan still recognises the repeat');
+});
+
+test('SMS dedup: identical undated alerts may be two real payments → second goes to review, never silently added', async () => {
+  const { store, inbox, engine } = setup('2026-10-06T20:00:00');
+  const body = 'Rs 20 paid from A/c XX1234 to VPA chai@ybl.';
+  inbox.messages = [sms(body, '2026-10-06T09:00:00', 'VM-HDFCBK'), sms(body, '2026-10-06T17:00:00', 'VM-HDFCBK')];
+  const outcome = await engine.scan();
+  assert.equal(store.transactions.length, 1);
+  assert.ok(outcome.status === 'success' && outcome.summary.awaitingReview === 1);
+});
+
+test('SMS: permission revoked while reading → permission_denied, nothing written, checkpoint unchanged', async () => {
+  const { store, inbox, engine } = setup();
+  inbox.query = async () => {
+    throw Object.assign(new Error('SMS permission not granted'), { code: 'PERMISSION_DENIED' });
+  };
+  const before = store.state.lastSuccessfulSmsScanAt;
+  const outcome = await engine.scan();
+  assert.equal(outcome.status, 'permission_denied');
+  assert.equal(store.state.lastScanStatus, 'permission_denied');
+  assert.equal(store.state.lastSuccessfulSmsScanAt, before);
+  assert.equal(store.transactions.length, 0);
+});
+
+test('SMS: permission denied at the start → nothing read', async () => {
+  const { store, inbox, engine } = setup();
+  inbox.permission = 'denied';
+  assert.equal((await engine.scan()).status, 'permission_denied');
+  assert.equal(inbox.queries.length, 0);
+  assert.equal(store.transactions.length, 0);
+});
+
+test('SMS: running totals accumulate across scans', async () => {
+  const { store, inbox, engine, setNow } = setup();
+  await engine.scan();
+  const first = store.state.totals!;
+  assert.ok(first.imported >= 2 && first.ignored >= 2);
+  inbox.messages.push(sms('Rs 99 debited from A/c XX1234 to VPA tea@ybl UPI Ref No 612345670077.', '2026-10-11T12:30:00'));
+  setNow('2026-10-11T13:00:00');
+  await engine.scan();
+  assert.equal(store.state.totals!.imported, first.imported + 1);
+});
+
+test('SMS privacy: trip AI summary never receives SMS-derived descriptions', async () => {
+  const { store, engine } = setup();
+  store.trips = [tripFixture()];
+  await engine.scan();
+  const trip = tripFixture();
+  const own = store.transactions.filter((t) => t.tripId === trip.id);
+  assert.ok(own.length > 0);
+  const payload = JSON.stringify(buildTripSummaryInput(trip, computeTripFinancials(trip, own, []), own, { code: 'INR', symbol: '₹' } as never));
+  for (const secret of ['swiggy@ybl', '612345670001', 'XX1234', 'ACME']) assert.ok(!payload.includes(secret), secret);
 });

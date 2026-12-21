@@ -29,15 +29,18 @@ jobs:
         run: npm ci
 
       # The Android app runs from https://localhost on the phone, so it needs the
-      # address of a deployed HTTPS AI backend. Set the repository variable
-      # LIFEOS_AI_BACKEND_URL (Settings → Secrets and variables → Actions →
-      # Variables), e.g. https://your-site.example. It's a public URL, not a secret.
+      # address of a deployed HTTPS AI backend: the API-only Netlify site
+      # (LIFEOS_SITE_ROLE=api, see README → "Android AI backend"), never the
+      # private website. Set the repository variable LIFEOS_AI_BACKEND_URL
+      # (Settings → Secrets and variables → Actions → Variables) only once that
+      # site exists under your account. It's a public URL, not a secret — and no
+      # secret or access code ever goes into this workflow or the APK.
       - name: Build Angular production app
         env:
           LIFEOS_AI_BACKEND_URL: ${{ vars.LIFEOS_AI_BACKEND_URL }}
         run: |
           if [ -z "$LIFEOS_AI_BACKEND_URL" ]; then
-            echo "::warning::LIFEOS_AI_BACKEND_URL is not set; AI will show 'AI isn't available here yet' in this APK."
+            echo "::warning::LIFEOS_AI_BACKEND_URL is not set; the APK will ask for the AI service address on the phone (Info → AI → Backend access)."
           elif ! echo "$LIFEOS_AI_BACKEND_URL" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$'; then
             echo "::error::LIFEOS_AI_BACKEND_URL must be an https:// address with no path."
             exit 1
@@ -61,15 +64,27 @@ jobs:
       - name: Grant Gradle execute permission
         run: chmod +x android/gradlew
 
-      # "standard" flavor: no SMS permission (see android/app/build.gradle).
-      - name: Build debug APK
+      # Two flavors (see android/app/build.gradle):
+      #  - standard: no SMS permission; installs anywhere.
+      #  - smsImport: adds on-device SMS transaction import (READ_SMS). Restricted
+      #    permission: Google Play needs an approved Permissions Declaration, and
+      #    Android / Play Protect may restrict it when sideloaded.
+      - name: Build debug APKs
         working-directory: android
-        run: ./gradlew assembleStandardDebug --no-daemon
+        run: ./gradlew assembleStandardDebug assembleSmsImportDebug --no-daemon
 
-      - name: Upload APK artifact
+      - name: Upload standard APK
         uses: actions/upload-artifact@v4
         with:
           name: lifeos-debug-apk
           path: android/app/build/outputs/apk/standard/debug/app-standard-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload SMS-import APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: lifeos-sms-debug-apk
+          path: android/app/build/outputs/apk/smsImport/debug/app-smsImport-debug.apk
           if-no-files-found: error
           retention-days: 30

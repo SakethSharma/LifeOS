@@ -3,11 +3,13 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 export type DateFormat = 'MMM d, yyyy' | 'd MMM yyyy' | 'yyyy-MM-dd' | 'dd/MM/yyyy' | 'MM/dd/yyyy';
 
 export type DateRangePreset =
+  | 'today'
   | 'this_month'
   | 'previous_month'
   | 'last_3_months'
   | 'last_6_months'
   | 'this_year'
+  | 'all'
   | 'custom';
 
 export interface AppSettings {
@@ -49,10 +51,12 @@ export const DATE_FORMATS: { value: DateFormat; label: string; example: string }
 ];
 
 export const DATE_RANGE_PRESETS: { value: DateRangePreset; label: string }[] = [
+  { value: 'today', label: 'Today' },
   { value: 'this_month', label: 'This Month' },
   { value: 'previous_month', label: 'Previous Month' },
   { value: 'last_3_months', label: 'Last 3 Months' },
   { value: 'last_6_months', label: 'Last 6 Months' },
   { value: 'this_year', label: 'This Year' },
+  { value: 'all', label: 'All' },
   { value: 'custom', label: 'Custom Range' },
 ];

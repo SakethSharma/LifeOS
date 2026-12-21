@@ -1,14 +1,29 @@
-import { Component, computed, inject } from "@angular/core";
-import { RouterLink } from "@angular/router";
+import { Component, computed, effect, inject, signal, untracked } from "@angular/core";
+import { Router, RouterLink } from "@angular/router";
 import { TransactionService } from "../../core/services/transaction.service";
 import { AnalyticsService } from "../../core/services/analytics.service";
 import { SettingsService } from "../../core/services/settings.service";
-import { getDateRange, getMonthLabel } from "../../core/utilities/date.util";
+import { AiService } from "../../core/services/ai.service";
+import { InsightsService, type CachedAiAnalysis } from "../../core/services/insights.service";
+import { monthlyFactsFingerprint, type MonthlyFacts } from "../../core/ai/insight-payloads";
+import { getDateRange, getMonthKey, getMonthLabel, getMonthName } from "../../core/utilities/date.util";
+import { cumulativeMonthSpend } from "../../core/utilities/analytics.util";
+import { formatCurrency } from "../../core/utilities/format.util";
+import { describeAiError, toAiErrorCode, type AiErrorAction, type AiErrorView } from "../../core/ai/ai-errors";
+import { AI_CONNECT_FRAGMENT, AI_SETUP_ROUTE } from "../../core/ai/ai-provider-guides";
 import { CurrencyFormatPipe } from "../../shared/pipes/currency-format.pipe";
 import { AppFooterComponent } from "../../shared/components/app-footer/app-footer.component";
+import { AiStatusCardComponent } from "../../shared/components/ai-status-card/ai-status-card.component";
 import { EmiCalculatorComponent } from "./emi-calculator/emi-calculator.component";
 import { SalaryTaxCalculatorComponent } from "../salary-tax/components/salary-tax-calculator/salary-tax-calculator.component";
 
+/** Chart geometry (SVG user units). */
+const W = 300;
+const H = 96;
+const PAD_X = 4;
+const PAD_TOP = 8;
+
+import { SmsSetupPromptComponent } from "../sms-import/components/sms-setup-prompt/sms-setup-prompt.component";
 @Component({
   selector: "app-home",
   standalone: true,
@@ -20,92 +35,154 @@ import { SalaryTaxCalculatorComponent } from "../salary-tax/components/salary-ta
     EmiCalculatorComponent,
     SalaryTaxCalculatorComponent,
     AppFooterComponent,
+    AiStatusCardComponent,
+    SmsSetupPromptComponent,
   ],
 })
 export class HomeComponent {
   private transactionService = inject(TransactionService);
   private analyticsService = inject(AnalyticsService);
   private settingsService = inject(SettingsService);
+  private ai = inject(AiService);
+  private insights = inject(InsightsService);
+  private router = inject(Router);
 
-  // Monthly Overview reads the same transaction signal and the same analytics
-  // helpers as the Dashboard, so demo load/undo and edits show up here too.
+  // Monthly Overview reads the same transaction signal and analytics helpers
+  // as the Dashboard, so demo load/undo and edits show up here too.
   transactions = this.transactionService.transactions;
   symbol = this.settingsService.currencySymbol;
 
-  monthLabel = getMonthLabel(new Date());
+  private readonly today = new Date();
+  monthLabel = getMonthLabel(this.today);
+  monthName = getMonthName(this.today);
+  monthKey = getMonthKey(this.today);
 
   monthTransactions = computed(() =>
-    this.analyticsService.getFiltered(
-      this.transactions(),
-      getDateRange("this_month"),
-    ),
+    this.analyticsService.getFiltered(this.transactions(), getDateRange("this_month")),
   );
 
-  summary = computed(() =>
-    this.analyticsService.getSummary(this.monthTransactions()),
-  );
+  summary = computed(() => this.analyticsService.getSummary(this.monthTransactions()));
 
-  recentTransactions = computed(() =>
-    this.analyticsService.getRecent(this.monthTransactions(), 3),
-  );
+  /** All-time income minus expenses: the same figure the Dashboard shows for "All". */
+  totalBalance = computed(() => this.analyticsService.getSummary(this.transactions()).netBalance);
 
-  monthlyData = computed(() =>
-    this.analyticsService.getMonthly(this.transactions(), 6),
-  );
+  recentTransactions = computed(() => this.analyticsService.getRecent(this.monthTransactions(), 5));
 
-  // "A closer look at the dashboard" section. Everything below is derived from
-  // the stored transactions; with none, the template shows empty states.
-  hasTransactions = computed(() => this.transactions().length > 0);
+  // ---- Cumulative spending chart: this month vs last month ----
+  spend = computed(() => cumulativeMonthSpend(this.transactions(), this.monthKey, this.today));
 
-  totalBalance = computed(
-    () => this.analyticsService.getSummary(this.transactions()).netBalance,
-  );
-
-  latestTransactions = computed(() =>
-    this.analyticsService.getRecent(this.transactions(), 3),
-  );
-
-  insight = computed(() =>
-    this.analyticsService.getInsight(this.monthTransactions(), this.symbol()),
-  );
-
-  hasTrendData = computed(() => this.monthlyData().some((m) => m.expenses > 0));
-
-  // Monthly expenses as points for a 300x100 SVG viewBox (10px side padding).
-  trendPoints = computed(() => {
-    const months = this.monthlyData();
-    const max = Math.max(1, ...months.map((m) => m.expenses));
-    const step = months.length > 1 ? 280 / (months.length - 1) : 0;
-
-    return months
-      .map((m, i) => `${10 + i * step},${90 - (m.expenses / max) * 80}`)
-      .join(" ");
+  hasSpendChart = computed(() => {
+    const s = this.spend();
+    return (s.current.at(-1) ?? 0) > 0 || (s.previous.at(-1) ?? 0) > 0;
   });
 
-  // Same line closed down to the chart baseline, for the gradient fill.
-  trendAreaPoints = computed(() => {
-    const count = this.monthlyData().length;
-    const step = count > 1 ? 280 / (count - 1) : 0;
-
-    return `${this.trendPoints()} ${10 + (count - 1) * step},100 10,100`;
-  });
-
-  // Last six months as bar heights (%), scaled to the largest monthly value.
-  monthlyBars = computed(() => {
-    const months = this.monthlyData();
-    const max = Math.max(1, ...months.flatMap((m) => [m.income, m.expenses]));
-
+  private scale = computed(() => {
+    const s = this.spend();
+    const max = Math.max(1, s.current.at(-1) ?? 0, s.previous.at(-1) ?? 0);
+    const step = (W - PAD_X * 2) / Math.max(1, s.daysInMonth - 1);
     return {
-      income: months.map((m) => ({
-        label: m.label,
-        value: m.income,
-        height: (m.income / max) * 100,
-      })),
-      expenses: months.map((m) => ({
-        label: m.label,
-        value: m.expenses,
-        height: (m.expenses / max) * 100,
-      })),
+      x: (i: number) => PAD_X + i * step,
+      y: (v: number) => PAD_TOP + (H - PAD_TOP) * (1 - v / max),
     };
   });
+
+  currentPath = computed(() => this.path(this.spend().current));
+  previousPath = computed(() => this.path(this.spend().previous));
+
+  /** End of this month's line, for its marker. */
+  currentEnd = computed(() => {
+    const c = this.spend().current;
+    if (!c.length) return null;
+    const { x, y } = this.scale();
+    return { x: x(c.length - 1), y: y(c[c.length - 1]) };
+  });
+
+  spendChange = computed(() => {
+    const s = this.spend();
+    const now = s.current.at(-1) ?? 0;
+    const before = s.previousAtSameDay;
+    if (before <= 0) return null;
+    return Math.round(((now - before) / before) * 1000) / 10;
+  });
+
+  spendChartLabel = computed(() => {
+    const s = this.spend();
+    return `Spending so far this month: ${formatCurrency(s.current.at(-1) ?? 0, this.symbol())}. Same day last month: ${formatCurrency(s.previousAtSameDay, this.symbol())}.`;
+  });
+
+  readonly chartWidth = W;
+  readonly chartHeight = H;
+
+  private path(values: number[]): string {
+    if (values.length === 0) return "";
+    const { x, y } = this.scale();
+    return values.map((v, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  }
+
+  // ---- Monthly spending analysis (collapsed by default) ----
+  analysisOpen = signal(false);
+  monthly = computed(() => this.insights.monthly(this.monthKey, this.today));
+  hasAnalysis = computed(() => {
+    const l = this.monthly().local;
+    return l.observations.length + l.unusual.length + l.savings.length > 0;
+  });
+
+  aiConnected = this.ai.isConnected;
+  aiResult = signal<CachedAiAnalysis | null>(null);
+  aiBusy = signal(false);
+  aiError = signal<AiErrorView | null>(null);
+  private cacheLoadedFor = "";
+
+  constructor() {
+    // When the accordion opens (or the month's data changes while open),
+    // show the saved AI analysis if there is one. No AI call is made here.
+    effect(() => {
+      if (!this.analysisOpen()) return;
+      const facts = this.monthly().facts;
+      untracked(() => void this.loadCached(facts));
+    });
+  }
+
+  toggleAnalysis(): void {
+    this.analysisOpen.update((v) => !v);
+  }
+
+  private async loadCached(facts: MonthlyFacts): Promise<void> {
+    const key = monthlyFactsFingerprint(facts);
+    if (this.cacheLoadedFor === key) return;
+    this.cacheLoadedFor = key;
+    try {
+      this.aiResult.set(await this.insights.cachedMonthly(facts));
+    } catch (err) {
+      console.error("Could not read the saved analysis", err);
+    }
+  }
+
+  async askAi(force = false): Promise<void> {
+    if (this.aiBusy()) return;
+    this.aiBusy.set(true);
+    this.aiError.set(null);
+    try {
+      this.aiResult.set(await this.insights.generateMonthly(this.monthly().facts, force));
+    } catch (err) {
+      const code = toAiErrorCode(err);
+      if (code !== "CANCELLED") this.aiError.set(describeAiError(code));
+    } finally {
+      this.aiBusy.set(false);
+    }
+  }
+
+  async onAiAction(action: AiErrorAction): Promise<void> {
+    if (action === "retry") {
+      await this.askAi(true);
+    } else if (action === "billing") {
+      this.ai.openBillingPage();
+    } else {
+      await this.router.navigate([AI_SETUP_ROUTE], { fragment: AI_CONNECT_FRAGMENT });
+    }
+  }
+
+  connectAi(): void {
+    void this.router.navigate([AI_SETUP_ROUTE], { fragment: AI_CONNECT_FRAGMENT });
+  }
 }

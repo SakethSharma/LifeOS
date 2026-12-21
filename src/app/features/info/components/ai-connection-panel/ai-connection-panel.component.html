@@ -4,6 +4,10 @@
   AI Insights and the salary document reader use the provider selected below.
 </p>
 
+@if (usesBackendAccessCode) {
+  <app-ai-backend-access />
+}
+
 <!-- AI Provider -->
 <section class="sub" aria-labelledby="ai-active-title">
   <h4 id="ai-active-title" class="sub-heading">AI Provider</h4>

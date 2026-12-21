@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import type { PermissionState } from '@capacitor/core';
+import type { PermissionState, PluginListenerHandle } from '@capacitor/core';
 import type { SmsInbox, SmsPermission } from '../engine/sms-import.engine';
 import type { RawSms } from '../models/sms-import.model';
 
@@ -9,6 +9,9 @@ interface SmsInboxPlugin {
   requestPermissions(options?: { permissions: string[] }): Promise<{ sms: PermissionState }>;
   query(options: { from: number; to: number; offset: number; limit: number }): Promise<{ messages: RawSms[] }>;
   openAppSettings(): Promise<void>;
+  startWatching(): Promise<void>;
+  stopWatching(): Promise<void>;
+  addListener(event: 'inboxChanged', handler: () => void): Promise<PluginListenerHandle>;
 }
 
 const SmsInboxNative = registerPlugin<SmsInboxPlugin>('SmsInbox');
@@ -41,6 +44,25 @@ export class NativeSmsInbox implements SmsInbox {
   async query(options: { from: number; to: number; offset: number; limit: number }): Promise<RawSms[]> {
     const { messages } = await SmsInboxNative.query(options);
     return Array.isArray(messages) ? messages : [];
+  }
+
+  /**
+   * Calls `onChange` (debounced natively) when the SMS inbox changes while the
+   * app runs. No message data is passed. Returns a stop function.
+   */
+  async watch(onChange: () => void): Promise<() => Promise<void>> {
+    if (!this.isAvailable()) return async () => undefined;
+    const handle = await SmsInboxNative.addListener('inboxChanged', onChange);
+    try {
+      await SmsInboxNative.startWatching();
+    } catch (err) {
+      await handle.remove();
+      throw err;
+    }
+    return async () => {
+      await handle.remove();
+      await SmsInboxNative.stopWatching().catch(() => undefined);
+    };
   }
 
   /** For a permanently denied permission: the user enables it in Android Settings. */

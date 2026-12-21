@@ -1,29 +1,13 @@
 <app-page-header title="Dashboard" [subtitle]="dateRangeLabel()">
   @if (!hasDemoData()) {
-    <button
-      class="btn btn-secondary btn-sm"
-      (click)="loadDemo()"
-      [disabled]="loadingDemo()"
-    >
-      @if (loadingDemo()) {
-        Loading...
-      } @else {
-        Load Demo Data
-      }
+    <button class="btn btn-secondary btn-sm" (click)="loadDemo()" [disabled]="loadingDemo()">
+      @if (loadingDemo()) { Loading... } @else { Load Demo Data }
     </button>
   }
 
   @if (hasDemoData()) {
-    <button
-      class="btn btn-secondary btn-sm"
-      (click)="confirmRemoveDemo()"
-      [disabled]="removingDemo()"
-    >
-      @if (removingDemo()) {
-        Removing...
-      } @else {
-        Undo Demo Data
-      }
+    <button class="btn btn-secondary btn-sm" (click)="confirmRemoveDemo()" [disabled]="removingDemo()">
+      @if (removingDemo()) { Removing... } @else { Undo Demo Data }
     </button>
   }
 
@@ -31,7 +15,6 @@
 </app-page-header>
 
 <!-- Date range selector -->
-
 <div class="range-bar">
   <app-select
     class="range-select"
@@ -40,10 +23,23 @@
     (valueChange)="selectPreset($any($event))"
     ariaLabel="Date range"
   />
+
+  @if (selectedPreset() === "custom") {
+    <div class="custom-range" role="group" aria-label="Custom date range">
+      <div class="custom-field">
+        <span class="form-label">Start date</span>
+        <app-date-field [value]="customStart()" (valueChange)="setCustomStart($event)" ariaLabel="Start date" />
+      </div>
+      <div class="custom-field">
+        <span class="form-label">End date</span>
+        <app-date-field [value]="customEnd()" (valueChange)="setCustomEnd($event)" ariaLabel="End date" />
+      </div>
+    </div>
+    <div class="range-label" aria-live="polite">{{ dateRangeLabel() }}</div>
+  }
 </div>
 
 <!-- Empty states -->
-
 @if (transactions().length === 0 && !loading()) {
   <div class="card">
     <app-empty-state
@@ -52,10 +48,7 @@
       icon="dashboard"
     >
       <div action class="flex gap-2">
-        <button class="btn btn-secondary" (click)="loadDemo()">
-          Load Demo Data
-        </button>
-
+        <button class="btn btn-secondary" (click)="loadDemo()">Load Demo Data</button>
         <button class="btn" (click)="addTransaction()">Add Transaction</button>
       </div>
     </app-empty-state>
@@ -70,203 +63,172 @@
   </div>
 } @else {
   <!-- Summary cards -->
-
   <div class="grid grid-4 mb-4">
     <div class="card stat-card">
       <div class="stat-label">Total Income</div>
-
-      <div class="stat-value text-income">
-        {{ summary().totalIncome | currencyFormat: symbol() }}
-      </div>
+      <div class="stat-value text-income">{{ summary().totalIncome | currencyFormat: symbol() }}</div>
     </div>
 
     <div class="card stat-card">
       <div class="stat-label">Total Expenses</div>
-
-      <div class="stat-value text-expense">
-        {{ summary().totalExpenses | currencyFormat: symbol() }}
-      </div>
+      <div class="stat-value text-expense">{{ summary().totalExpenses | currencyFormat: symbol() }}</div>
     </div>
 
     <div class="card stat-card">
       <div class="stat-label">Net Balance</div>
-
-      <div
-        class="stat-value"
-        [class.text-success]="summary().netBalance >= 0"
-        [class.text-error]="summary().netBalance < 0"
-      >
+      <div class="stat-value" [class.text-success]="summary().netBalance >= 0" [class.text-error]="summary().netBalance < 0">
         {{ summary().netBalance | currencyFormat: symbol() }}
       </div>
     </div>
 
     <div class="card stat-card">
       <div class="stat-label">Savings Rate</div>
-
-      <div class="stat-value text-success">
-        {{ summary().savingsRate.toFixed(1) }}%
-      </div>
+      <div class="stat-value text-success">{{ summary().savingsRate.toFixed(1) }}%</div>
     </div>
   </div>
+}
 
-  <!-- Income vs Expenses and Expense Categories -->
-
+<!-- Charts stay visible whenever any data exists: they cover months, not the selected range. -->
+@if (transactions().length > 0) {
   <div class="grid grid-2 mb-4">
     <div class="card">
-      <div class="card-header">
+      <div class="card-header chart-header">
         <div class="card-title">Income vs Expenses</div>
+        <div class="segmented" role="group" aria-label="Months shown">
+          @for (m of trendOptions; track m) {
+            <button type="button" [attr.aria-pressed]="trendMonths() === m" (click)="trendMonths.set(m)">{{ m }}M</button>
+          }
+        </div>
       </div>
+      <p class="card-sub">Last {{ trendMonths() }} months, oldest to newest</p>
 
       @if (hasMonthlyData()) {
-        <app-chart
-          type="bar"
-          [labels]="monthlyLabels()"
-          [series]="monthlySeries()"
-          [height]="280"
-          [colors]="['#10b981', '#ef4444']"
-        />
+        <app-chart type="bar" [labels]="monthlyLabels()" [series]="monthlySeries()" [height]="280" [colors]="['#10b981', '#ef4444']" />
       } @else {
-        <app-empty-state
-          title="No data"
-          message="No income or expenses in the last 6 months."
-        />
+        <app-empty-state title="No data" [message]="'No income or expenses in the last ' + trendMonths() + ' months.'" />
       }
     </div>
 
-    <div class="card">
-      <div class="card-header">
-        <div class="card-title">Expense Categories</div>
-      </div>
-
-      @if (categoryLabels().length > 0) {
-        <app-chart
-          type="donut"
-          [labels]="categoryLabels()"
-          [series]="categorySeries()"
-          [height]="280"
-        />
-      } @else {
-        <app-empty-state
-          title="No expenses"
-          message="No expense transactions in this period."
-        />
-      }
-    </div>
-  </div>
-
-  <!-- Spending Trend and Top Categories -->
-
-  <div class="grid grid-2 mb-4">
     <div class="card">
       <div class="card-header">
         <div class="card-title">Spending Trend</div>
       </div>
+      <p class="card-sub">Monthly expenses, last {{ trendMonths() }} months</p>
 
       @if (hasMonthlyData()) {
-        <app-chart
-          type="line"
-          [labels]="trendLabels()"
-          [series]="trendSeries()"
-          [height]="260"
-          [colors]="['#ef4444']"
-          [smooth]="true"
-          [areaStyle]="true"
-        />
+        <app-chart type="line" [labels]="monthlyLabels()" [series]="trendSeries()" [height]="280" [colors]="['#ef4444']" [smooth]="true" [areaStyle]="true" />
       } @else {
-        <app-empty-state
-          title="No spending data available"
-          message="No expenses in the last 6 months."
-        />
-      }
-    </div>
-
-    <div class="card">
-      <div class="card-header">
-        <div class="card-title">Top Spending Categories</div>
-      </div>
-
-      @if (topCategories().length > 0) {
-        <div class="top-cats">
-          @for (cat of topCategories(); track cat.category) {
-            <div class="top-cat-row">
-              <span class="top-cat-name">
-                {{ cat.category }}
-              </span>
-
-              <div class="top-cat-bar">
-                <div
-                  class="top-cat-fill"
-                  [style.width.%]="cat.percentage"
-                ></div>
-              </div>
-
-              <span class="top-cat-amount">
-                {{ cat.amount | currencyFormat: symbol() }}
-              </span>
-            </div>
-          }
-        </div>
-      } @else {
-        <app-empty-state
-          title="No data"
-          message="No expense categories to display."
-        />
+        <app-empty-state title="No spending data available" [message]="'No expenses in the last ' + trendMonths() + ' months.'" />
       }
     </div>
   </div>
+}
+
+@if (filteredTransactions().length > 0) {
+  <!-- Expense categories: one labelled bar per category -->
+  <section class="card mb-4" aria-labelledby="cat-title">
+    <div class="card-header">
+      <h2 id="cat-title" class="card-title">Expense Categories</h2>
+      <span class="cat-total">{{ summary().totalExpenses | currencyFormat: symbol() }} total</span>
+    </div>
+
+    @if (!hasExpenses()) {
+      <p class="card-sub">No expenses in this period. Every category is at zero.</p>
+    }
+
+    <ul class="cat-list" role="list">
+      @for (row of visibleCategoryRows(); track row.category) {
+        <li class="cat-row" [title]="row.category + ': ' + (row.amount | currencyFormat: symbol()) + ' · ' + row.percentage + '%'">
+          <div class="cat-line">
+            <span class="cat-name">
+              <span class="cat-swatch" [style.background]="row.color" aria-hidden="true"></span>
+              {{ row.category }}
+            </span>
+            <span class="cat-figures">
+              <span class="cat-amount">{{ row.amount | currencyFormat: symbol() }}</span>
+              <span class="cat-pct">{{ row.percentage.toFixed(1) }}%</span>
+            </span>
+          </div>
+          <div class="cat-track" aria-hidden="true">
+            <div class="cat-fill" [style.width.%]="barWidth(row.amount)" [style.background]="row.color"></div>
+          </div>
+        </li>
+      }
+    </ul>
+
+    @if (categoryRows().length > 5) {
+      <button type="button" class="btn btn-ghost btn-sm show-all" [attr.aria-expanded]="showAllCategories()" (click)="showAllCategories.set(!showAllCategories())">
+        {{ showAllCategories() ? "Show Less" : "Show All Categories (" + categoryRows().length + ")" }}
+      </button>
+    }
+    <p class="cat-note">Percentages are each category's share of total expenses in the selected period.</p>
+  </section>
 
   <!-- Recent transactions -->
-
-  <div class="card">
+  <section class="card mb-4" aria-labelledby="recent-title">
     <div class="card-header">
-      <div class="card-title">Recent Transactions</div>
-
-      <button class="btn btn-ghost btn-sm" (click)="viewAllTransactions()">
-        View All
-      </button>
+      <h2 id="recent-title" class="card-title">Recent Transactions</h2>
+      <button class="btn btn-ghost btn-sm" (click)="viewAllTransactions()">View All</button>
     </div>
 
-    @if (recentTransactions().length > 0) {
-      <div class="tx-list">
-        @for (tx of recentTransactions(); track tx.id) {
-          <div class="tx-row">
-            <div class="tx-info">
-              <span
-                class="tx-type-dot"
-                [class.tx-income-dot]="tx.type === 'income'"
-                [class.tx-expense-dot]="tx.type === 'expense'"
-              ></span>
+    <ul class="tx-list" role="list">
+      @for (tx of recentTransactions(); track tx.id) {
+        <li>
+          <button type="button" class="tx-row" (click)="openTransaction(tx)">
+            <span class="tx-info">
+              <span class="tx-type-dot" [class.tx-income-dot]="tx.type === 'income'" [class.tx-expense-dot]="tx.type === 'expense'" aria-hidden="true"></span>
+              <span>
+                <span class="tx-desc">{{ tx.description }}</span>
+                <span class="tx-meta">{{ tx.category }} · {{ tx.date | dateFormat }}</span>
+              </span>
+            </span>
+            <span class="tx-amount" [class.text-income]="tx.type === 'income'" [class.text-expense]="tx.type === 'expense'">
+              {{ tx.type === "income" ? "+" : "-" }}{{ tx.amount | currencyFormat: symbol() }}
+            </span>
+          </button>
+        </li>
+      }
+    </ul>
+  </section>
+}
 
-              <div>
-                <div class="tx-desc">
-                  {{ tx.description }}
-                </div>
+<!-- Trips -->
+<section class="card trips-card" aria-label="Trips">
+  <app-collapsible-section [(expanded)]="tripsOpen">
+    <div collapsible-header class="trips-head">
+      <h2 class="card-title">Trips</h2>
+      <span class="trips-count">{{ tripCount() }} {{ tripCount() === 1 ? "trip" : "trips" }}</span>
+    </div>
 
-                <div class="tx-meta">
-                  {{ tx.category }} ·
-                  {{ tx.date | dateFormat }}
-                </div>
-              </div>
-            </div>
-
-            <div
-              class="tx-amount"
-              [class.text-income]="tx.type === 'income'"
-              [class.text-expense]="tx.type === 'expense'"
-            >
-              {{ tx.type === "income" ? "+" : "-"
-              }}{{ tx.amount | currencyFormat: symbol() }}
-            </div>
-          </div>
-        }
-      </div>
+    @if (trips().length === 0) {
+      <p class="card-sub">No trips yet. Create a trip to track its balances, spending and memories.</p>
+      <a class="btn btn-secondary btn-sm" routerLink="/trips">Go to Trips</a>
     } @else {
-      <app-empty-state
-        title="No recent transactions"
-        message="Transactions will appear here once you add them."
-      />
+      <ul class="trip-list" role="list">
+        @for (trip of trips(); track trip.id) {
+          <li>
+            <a class="trip-row" [routerLink]="['/trips', trip.id]">
+              <span class="trip-main">
+                <span class="trip-title">{{ trip.title }}</span>
+                <span class="tx-meta">
+                  {{ trip.location ? trip.location + " · " : "" }}{{ formatTripDate(trip.startDate) }} → {{ formatTripDate(trip.endDate) }}
+                </span>
+              </span>
+              <span class="trip-side">
+                <span class="status-badge" [class.is-active]="trip.status === 'active'">{{ trip.status === "active" ? "Active" : "Completed" }}</span>
+                <span class="trip-spend">{{ tripSpend().get(trip.id) ?? 0 | currencyFormat: symbol() }}</span>
+              </span>
+            </a>
+          </li>
+        }
+      </ul>
+      <a class="btn btn-secondary btn-sm" routerLink="/trips">View All Trips</a>
     }
-  </div>
+  </app-collapsible-section>
+</section>
+
+@if (addOpen()) {
+  <app-transaction-form-dialog (saved)="onTransactionAdded($event)" (closed)="addOpen.set(false)" />
 }
 
 <app-confirm-dialog

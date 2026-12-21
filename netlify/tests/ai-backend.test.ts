@@ -712,3 +712,64 @@ test('stop: when the app stops waiting, the provider call is aborted too', async
 
   assert.equal(providerSignal?.aborted, true);
 });
+
+// ---- Pasted keys and saved credentials -----------------------------------------------------
+
+test('connect: wrappers copied with a key (zero-width chars, quotes, Bearer, NAME=) are removed before the provider check', async () => {
+  for (const pasted of [
+    `\u200B${API_KEY}\u200B`,
+    `"${API_KEY}"`,
+    `Bearer ${API_KEY}`,
+    `OPENAI_API_KEY=${API_KEY}`,
+    `\uFEFF '${API_KEY}' \u00A0`,
+  ]) {
+    const { deps, providerCalls } = setup(() => json(200, { data: [] }));
+    const res = await read(await handleConnect(post({ provider: 'openai', apiKey: pasted }), deps));
+    assert.equal(res.status, 200, JSON.stringify(pasted));
+    const auth = (providerCalls[0].init.headers as Record<string, string>)['authorization'];
+    assert.equal(auth, `Bearer ${API_KEY}`, 'the provider receives exactly the key');
+    const opened = await openCredential(String(res.body['credential']), SECRET);
+    assert.equal(opened?.apiKey, API_KEY, 'the sealed key is the clean key');
+  }
+});
+
+test('credentials: a saved token that no longer opens → CREDENTIAL_EXPIRED (not INVALID_KEY), provider never called', async () => {
+  const { deps, providerCalls } = setup(() => json(200, { data: [] }));
+  const oldSecretToken = { [AI_CREDENTIAL_HEADER]: await sealCredential({ provider: 'openai', apiKey: API_KEY }, `${SECRET}-old`) };
+
+  const res = await read(await handleTest(post({ provider: 'openai' }, oldSecretToken), deps));
+  assert.equal(res.status, 401);
+  assert.equal(res.body['errorCode'], 'CREDENTIAL_EXPIRED');
+  assert.equal(providerCalls.length, 0);
+});
+
+// ---- Analysis tasks ------------------------------------------------------------------------
+
+test('extract: monthly_analysis and trip_summary use server-owned instructions with the data block', async () => {
+  for (const [task, marker] of [
+    ['monthly_analysis', '"observations"'],
+    ['trip_summary', '"narrative"'],
+  ] as const) {
+    const { deps, providerCalls } = setup(() => openAiReply('{"observations":["a"]}'));
+    const res = await read(
+      await handleExtract(post({ provider: 'openai', task, blocks: [{ type: 'text', text: '<lifeos_data>{"x":1}</lifeos_data>' }] }, await credentialFor()), deps),
+    );
+    assert.equal(res.status, 200, task);
+    const sent = JSON.parse(String(providerCalls[0].init.body));
+    assert.ok(sent.messages[0].content.includes('Use only the facts given'), 'analysis system prompt');
+    const content = sent.messages[1].content;
+    assert.equal(content[0].text, '<lifeos_data>{"x":1}</lifeos_data>');
+    assert.ok(content[1].text.includes(marker));
+  }
+});
+
+test('extract: analysis tasks get a longer provider timeout than the default', async () => {
+  // Provider answers after 2.3 s: past the 2 s default, within the task's 25 s allowance.
+  const { deps } = setup(
+    () => new Promise((resolve) => setTimeout(() => resolve(openAiReply('{"observations":["a"]}')), 2300)),
+  );
+  const res = await read(
+    await handleExtract(post({ provider: 'openai', task: 'monthly_analysis', blocks: [{ type: 'text', text: '{}' }] }, await credentialFor()), deps),
+  );
+  assert.equal(res.status, 200);
+});

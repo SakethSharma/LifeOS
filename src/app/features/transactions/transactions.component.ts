@@ -1,41 +1,58 @@
 import {
   Component,
-  inject,
+  ElementRef,
+  OnDestroy,
+  OnInit,
+  afterNextRender,
   computed,
   effect,
+  inject,
+  Injector,
   signal,
-  OnInit,
-  OnDestroy,
+  untracked,
+  viewChild,
 } from "@angular/core";
 import { FormsModule } from "@angular/forms";
+import { ActivatedRoute, Router } from "@angular/router";
 import { TransactionService } from "../../core/services/transaction.service";
+import { TripService } from "../../core/services/trip.service";
 import { SettingsService } from "../../core/services/settings.service";
 import { BackButtonService } from "../../core/services/back-button.service";
 import {
   Transaction,
-  TransactionType,
-  NewTransaction,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
 } from "../../core/models/transaction.model";
+import {
+  PAYMENT_NOT_SET,
+  PageCursor,
+  TransactionQuery,
+  TransactionSort,
+  activeFilterCount,
+  emptyTransactionQuery,
+  matchesTransactionQuery,
+} from "../../core/utilities/transaction-query";
+import { monthBounds } from "../../core/utilities/date.util";
+import { formatTime12 } from "../../core/utilities/format.util";
+import { formatDayMonYear } from "../../core/utilities/trip.util";
 import { EmptyStateComponent } from "../../shared/components/empty-state/empty-state.component";
 import { PageHeaderComponent } from "../../shared/components/page-header/page-header.component";
 import { ConfirmDialogComponent } from "../../shared/components/confirm-dialog/confirm-dialog.component";
-import {
-  SelectComponent,
-  SelectOption,
-} from "../../shared/components/select/select.component";
 import { DateFieldComponent } from "../../shared/components/date-field/date-field.component";
-import { TimeFieldComponent } from "../../shared/components/time-field/time-field.component";
+import { TransactionFormDialogComponent } from "../../shared/components/transaction-form-dialog/transaction-form-dialog.component";
 import { CurrencyFormatPipe } from "../../shared/pipes/currency-format.pipe";
 import { DateFormatPipe } from "../../shared/pipes/date-format.pipe";
-import {
-  currentTimeString,
-  formatTime12,
-  toDateString,
-} from "../../core/utilities/format.util";
 
+export const PAGE_SIZE = 10;
+const SEARCH_DEBOUNCE_MS = 200;
+
+interface ChipOption {
+  value: string;
+  label: string;
+}
+
+import { needsNotes } from "../../core/models/transaction.model";
 @Component({
   selector: "app-transactions",
   templateUrl: "./transactions.component.html",
@@ -45,231 +62,340 @@ import {
     EmptyStateComponent,
     PageHeaderComponent,
     ConfirmDialogComponent,
-    SelectComponent,
     DateFieldComponent,
-    TimeFieldComponent,
+    TransactionFormDialogComponent,
     CurrencyFormatPipe,
     DateFormatPipe,
   ],
 })
 export class TransactionsComponent implements OnInit, OnDestroy {
   private transactionService = inject(TransactionService);
+  private tripService = inject(TripService);
   private settingsService = inject(SettingsService);
   private backButton = inject(BackButtonService);
+  private route = inject(ActivatedRoute);
+  private router = inject(Router);
+  private injector = inject(Injector);
+
+  private sentinel = viewChild<ElementRef<HTMLElement>>("sentinel");
+  private observer: IntersectionObserver | null = null;
+  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Increases on every reset, so answers to an outdated query are dropped. */
+  private generation = 0;
+
+  readonly allTransactions = this.transactionService.transactions;
+  symbol = this.settingsService.currencySymbol;
+  tripTitles = this.tripService.titles;
+  trips = this.tripService.trips;
+
+  // ---- Query --------------------------------------------------------------------
+  /** Text in the search box (applied after a short pause). */
+  searchInput = signal("");
+  private appliedSearch = signal("");
+  /** Filters in effect (search excluded). */
+  filters = signal<TransactionQuery>(emptyTransactionQuery());
+  query = computed<TransactionQuery>(() => ({ ...this.filters(), search: this.appliedSearch() }));
+  filterCount = computed(() => activeFilterCount(this.filters()));
+
+  // ---- Drawer (edits a draft; Apply commits it) -------------------------------------
+  drawerOpen = signal(false);
+  draft = signal<TransactionQuery>(emptyTransactionQuery());
+
+  readonly typeOptions: ChipOption[] = [
+    { value: "expense", label: "Expense" },
+    { value: "income", label: "Income" },
+  ];
+  readonly categoryOptions: ChipOption[] = [
+    ...EXPENSE_CATEGORIES.map((c) => ({ value: c, label: c })),
+    ...INCOME_CATEGORIES.filter((c) => !(EXPENSE_CATEGORIES as readonly string[]).includes(c)).map((c) => ({ value: c, label: `${c} (income)` })),
+  ];
+  readonly paymentOptions: ChipOption[] = [
+    ...PAYMENT_METHODS.map((p) => ({ value: p, label: p })),
+    { value: PAYMENT_NOT_SET, label: "Not set" },
+  ];
+  readonly sortOptions: { value: TransactionSort; label: string }[] = [
+    { value: "date-desc", label: "Newest" },
+    { value: "date-asc", label: "Oldest" },
+    { value: "amount-desc", label: "Amount ↓" },
+    { value: "amount-asc", label: "Amount ↑" },
+  ];
+
+  // ---- Paged list -----------------------------------------------------------------
+  items = signal<Transaction[]>([]);
+  private cursor: PageCursor | null = null;
+  loadingPage = signal(false);
+  done = signal(false);
+  pageError = signal<string | null>(null);
+  initialLoad = signal(true);
+
+  /** Matching total, from the in-memory list every view already shares. */
+  matchCount = computed(() => {
+    const q = this.query();
+    const titles = this.tripTitles();
+    return this.allTransactions().filter((t) => matchesTransactionQuery(t, q, titles)).length;
+  });
+
+  // ---- Dialogs -------------------------------------------------------------------
+  formOpen = signal(false);
+  editing = signal<Transaction | null>(null);
+  readonly needsNotes = needsNotes;
+  deleting = signal<Transaction | null>(null);
+  highlightId = signal<string | null>(null);
+  toast = signal<string | null>(null);
+
+  /** Summary chips for filters in effect. */
+  filterSummary = computed(() => {
+    const f = this.filters();
+    const parts: string[] = [];
+    if (f.dateFrom || f.dateTo) {
+      parts.push(`${f.dateFrom ? formatDayMonYear(f.dateFrom) : "…"} → ${f.dateTo ? formatDayMonYear(f.dateTo) : "…"}`);
+    }
+    if (f.types.length === 1) parts.push(f.types[0] === "income" ? "Income" : "Expense");
+    if (f.categories.length) parts.push(countLabel(f.categories, "categories"));
+    if (f.paymentMethods.length) parts.push(countLabel(f.paymentMethods.map((p) => (p === PAYMENT_NOT_SET ? "Not set" : p)), "payment methods"));
+    if (f.notesNeeded) parts.push("Needs notes");
+    if (f.tripFilterEnabled && f.tripIds.length) {
+      parts.push(countLabel(f.tripIds.map((id) => this.tripTitles().get(id) ?? "Trip"), "trips"));
+    }
+    return parts;
+  });
 
   constructor() {
-    // While the add/edit dialog is open, Android Back closes it first.
+    // Any change to the query, or to the stored data, restarts the list from
+    // page one (keeping as many rows as were already shown after a data change).
+    effect(() => {
+      const q = this.query();
+      const version = this.transactionService.version();
+      untracked(() => void this.reset(q, version));
+    });
+
+    // Android Back closes the drawer first.
     effect((onCleanup) => {
-      if (this.showForm()) {
-        onCleanup(this.backButton.register(() => this.closeForm()));
+      if (this.drawerOpen()) {
+        onCleanup(this.backButton.register(() => this.closeDrawer()));
       }
     });
   }
 
-  transactions = this.transactionService.transactions;
-  symbol = this.settingsService.currencySymbol;
+  private lastQuery: TransactionQuery | null = null;
 
-  searchTerm = signal("");
-  typeFilter = signal("");
-  categoryFilter = signal("");
-  sortBy = signal("date-desc");
-  showAdvanced = signal(false);
+  ngOnInit(): void {
+    const params = this.route.snapshot.queryParamMap;
+    const next = emptyTransactionQuery();
+    const month = params.get("month");
+    const bounds = month ? monthBounds(month) : null;
 
-  showForm = signal(false);
-  saving = signal(false);
-  editingId = signal<string | null>(null);
-  showDeleteConfirm = signal(false);
-  deletingTx: Transaction | null = null;
+    if (bounds) {
+      next.dateFrom = bounds.from;
+      next.dateTo = bounds.to;
+    }
+    const from = params.get("from");
+    const to = params.get("to");
+    if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) next.dateFrom = from;
+    if (to && /^\d{4}-\d{2}-\d{2}$/.test(to)) next.dateTo = to;
+    if (params.get("notes") === "needed") next.notesNeeded = true;
+    const trip = params.get("trip");
+    if (trip) {
+      next.tripFilterEnabled = true;
+      next.tripIds = [trip];
+    }
+    this.filters.set(next);
 
-  paymentMethods = PAYMENT_METHODS;
-
-  // Dropdown options (filters + form).
-  typeOptions: SelectOption[] = [
-    { value: "", label: "All Types" },
-    { value: "income", label: "Income" },
-    { value: "expense", label: "Expense" },
-  ];
-
-  sortOptions: SelectOption[] = [
-    { value: "date-desc", label: "Date (Newest)" },
-    { value: "date-asc", label: "Date (Oldest)" },
-    { value: "amount-desc", label: "Amount (High to Low)" },
-    { value: "amount-asc", label: "Amount (Low to High)" },
-  ];
-
-  paymentOptions: SelectOption[] = [
-    { value: "", label: "None" },
-    ...PAYMENT_METHODS.map((pm) => ({ value: pm, label: pm })),
-  ];
-
-  formData: NewTransaction = {
-    type: "expense",
-    amount: 0,
-    category: "",
-    date: toDateString(new Date()),
-    time: currentTimeString(),
-    description: "",
-    paymentMethod: "",
-    notes: "",
-  };
-
-  formErrors = signal<Record<string, string>>({});
-
-  allCategories = computed(() => {
-    const cats = new Set<string>();
-
-    this.transactions().forEach((t) => cats.add(t.category));
-
-    return Array.from(cats).sort();
-  });
-
-  categoryFilterOptions = computed<SelectOption[]>(() => [
-    { value: "", label: "All Categories" },
-    ...this.allCategories().map((c) => ({ value: c, label: c })),
-  ]);
-
-  currentCategories = computed(() => {
-    return this.formData.type === "income"
-      ? [...INCOME_CATEGORIES]
-      : [...EXPENSE_CATEGORIES];
-  });
-
-  private readonly expenseCategoryOptions: SelectOption[] =
-    EXPENSE_CATEGORIES.map((c) => ({ value: c, label: c }));
-
-  private readonly incomeCategoryOptions: SelectOption[] =
-    INCOME_CATEGORIES.map((c) => ({ value: c, label: c }));
-
-  // formData is a plain object (not a signal); returning one of two stable
-  // arrays keeps the [options] binding from changing on every check.
-  get categoryOptions(): SelectOption[] {
-    return this.formData.type === "income"
-      ? this.incomeCategoryOptions
-      : this.expenseCategoryOptions;
+    const highlight = params.get("highlight");
+    if (highlight) {
+      this.highlightId.set(highlight);
+      this.showToast(params.get("added") ? "Transaction added" : "Transaction saved");
+    }
   }
 
-  filteredTransactions = computed(() => {
-    let result = this.transactions();
+  ngOnDestroy(): void {
+    this.observer?.disconnect();
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+  }
 
-    const search = this.searchTerm().toLowerCase().trim();
+  // ---- Search --------------------------------------------------------------------
 
-    if (search) {
-      result = result.filter(
-        (t) =>
-          t.description.toLowerCase().includes(search) ||
-          t.category.toLowerCase().includes(search) ||
-          (t.notes ?? "").toLowerCase().includes(search),
-      );
-    }
+  onSearch(value: string): void {
+    this.searchInput.set(value);
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.searchTimer = setTimeout(() => this.appliedSearch.set(value), SEARCH_DEBOUNCE_MS);
+  }
 
-    const typeF = this.typeFilter();
+  clearSearch(): void {
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.searchInput.set("");
+    this.appliedSearch.set("");
+  }
 
-    if (typeF) {
-      result = result.filter((t) => t.type === typeF);
-    }
+  // ---- Paging --------------------------------------------------------------------
 
-    const catF = this.categoryFilter();
+  private async reset(q: TransactionQuery, _version: number): Promise<void> {
+    const sameQuery = this.lastQuery !== null && JSON.stringify(this.lastQuery) === JSON.stringify(q);
+    this.lastQuery = q;
+    // After an edit/add/delete keep the rows already shown; a new query starts at ten.
+    const keep = sameQuery ? Math.max(PAGE_SIZE, this.items().length) : PAGE_SIZE;
+    const generation = ++this.generation;
 
-    if (catF) {
-      result = result.filter((t) => t.category === catF);
-    }
+    this.cursor = null;
+    this.done.set(false);
+    this.pageError.set(null);
+    await this.loadPage(generation, keep, true);
+  }
 
-    const sort = this.sortBy();
+  async loadMore(): Promise<void> {
+    if (this.loadingPage() || this.done() || this.pageError()) return;
+    await this.loadPage(this.generation, PAGE_SIZE, false);
+  }
 
-    result = [...result].sort((a, b) => {
-      switch (sort) {
-        case "date-asc":
-          return (
-            a.date.localeCompare(b.date) ||
-            (a.time ?? "").localeCompare(b.time ?? "")
-          );
+  retry(): void {
+    this.pageError.set(null);
+    void this.loadPage(this.generation, PAGE_SIZE, this.items().length === 0);
+  }
 
-        case "date-desc":
-          return (
-            b.date.localeCompare(a.date) ||
-            (b.time ?? "").localeCompare(a.time ?? "")
-          );
+  private async loadPage(generation: number, size: number, replace: boolean): Promise<void> {
+    this.loadingPage.set(true);
 
-        case "amount-asc":
-          return a.amount - b.amount;
+    try {
+      const page = await this.transactionService.queryPage(this.query(), replace ? null : this.cursor, size, this.tripTitles());
+      if (generation !== this.generation) return;
 
-        case "amount-desc":
-          return b.amount - a.amount;
-
-        default:
-          return b.date.localeCompare(a.date);
+      this.cursor = page.next;
+      this.done.set(page.next === null);
+      if (replace) {
+        this.items.set(page.items);
+      } else {
+        const seen = new Set(this.items().map((t) => t.id));
+        this.items.update((list) => [...list, ...page.items.filter((t) => !seen.has(t.id))]);
       }
+      this.afterPageRendered();
+    } catch (err) {
+      if (generation !== this.generation) return;
+      console.error("Loading transactions failed", err);
+      this.pageError.set("Couldn't load more transactions.");
+    } finally {
+      if (generation === this.generation) {
+        this.loadingPage.set(false);
+        this.initialLoad.set(false);
+      }
+    }
+  }
+
+  /** Watches the end of the list; loads the next page as it comes near the screen. */
+  private afterPageRendered(): void {
+    afterNextRender(
+      () => {
+        const el = this.sentinel()?.nativeElement;
+        this.observer?.disconnect();
+        if (el && typeof IntersectionObserver !== "undefined" && !this.done()) {
+          this.observer = new IntersectionObserver(
+            (entries) => {
+              if (entries.some((e) => e.isIntersecting)) void this.loadMore();
+            },
+            { rootMargin: "400px 0px" },
+          );
+          this.observer.observe(el);
+        }
+        this.scrollToHighlight();
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private scrollToHighlight(): void {
+    const id = this.highlightId();
+    if (!id) return;
+    const row = document.querySelector<HTMLElement>(`[data-tx-id="${CSS.escape(id)}"]`);
+    if (row) {
+      row.scrollIntoView({ block: "center", behavior: "smooth" });
+      setTimeout(() => this.highlightId.set(null), 2500);
+    }
+  }
+
+  // ---- Drawer --------------------------------------------------------------------
+
+  openDrawer(): void {
+    this.draft.set(structuredClone(this.filters()));
+    this.drawerOpen.set(true);
+  }
+
+  closeDrawer(): void {
+    this.drawerOpen.set(false);
+  }
+
+  applyFilters(): void {
+    const d = this.draft();
+    if (d.dateFrom && d.dateTo && d.dateFrom > d.dateTo) {
+      this.draft.set({ ...d, dateFrom: d.dateTo, dateTo: d.dateFrom });
+    }
+    this.filters.set(structuredClone(this.draft()));
+    this.closeDrawer();
+  }
+
+  clearAll(): void {
+    this.draft.set(emptyTransactionQuery());
+  }
+
+  /** Clears every filter at once from the page (the search text stays). */
+  clearFilters(): void {
+    this.filters.set(emptyTransactionQuery());
+  }
+
+  toggleIn(key: "types" | "categories" | "paymentMethods" | "tripIds", value: string): void {
+    this.draft.update((d) => {
+      const list = d[key] as string[];
+      const next = list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+      return { ...d, [key]: next };
     });
+  }
 
-    return result;
-  });
+  isIn(key: "types" | "categories" | "paymentMethods" | "tripIds", value: string): boolean {
+    return (this.draft()[key] as string[]).includes(value);
+  }
 
-  // Filters hidden behind "Advanced search" still apply; this drives the badge.
-  activeFilterCount = computed(
-    () =>
-      (this.typeFilter() ? 1 : 0) +
-      (this.categoryFilter() ? 1 : 0) +
-      (this.sortBy() !== "date-desc" ? 1 : 0),
-  );
+  setDraft(patch: Partial<TransactionQuery>): void {
+    this.draft.update((d) => ({ ...d, ...patch }));
+  }
 
-  ngOnInit(): void {}
+  // ---- Rows & dialogs -------------------------------------------------------------
 
-  ngOnDestroy(): void {}
-
-  resetAdvanced(): void {
-    this.typeFilter.set("");
-    this.categoryFilter.set("");
-    this.sortBy.set("date-desc");
+  open(tx: Transaction): void {
+    void this.router.navigate(["/transactions", tx.id]);
   }
 
   openAddForm(): void {
-    this.editingId.set(null);
-
-    this.formData = {
-      type: "expense",
-      amount: 0,
-      category: "",
-      date: toDateString(new Date()),
-      time: currentTimeString(),
-      description: "",
-      paymentMethod: "",
-      notes: "",
-    };
-
-    this.formErrors.set({});
-    this.showForm.set(true);
+    this.editing.set(null);
+    this.formOpen.set(true);
   }
 
-  openEditForm(tx: Transaction): void {
-    this.editingId.set(tx.id);
-
-    this.formData = {
-      type: tx.type,
-      amount: tx.amount,
-      category: tx.category,
-      date: tx.date,
-      // Older records have no time; leave it empty rather than inventing one.
-      time: tx.time ?? "",
-      description: tx.description,
-      paymentMethod: tx.paymentMethod ?? "",
-      notes: tx.notes ?? "",
-    };
-
-    this.formErrors.set({});
-    this.showForm.set(true);
+  openEditForm(tx: Transaction, event?: Event): void {
+    event?.stopPropagation();
+    this.editing.set(tx);
+    this.formOpen.set(true);
   }
 
-  closeForm(): void {
-    this.showForm.set(false);
-    this.editingId.set(null);
+  onSaved(tx: Transaction): void {
+    const wasEdit = !!this.editing();
+    this.formOpen.set(false);
+    this.editing.set(null);
+    this.highlightId.set(tx.id);
+    this.showToast(wasEdit ? "Transaction updated" : "Transaction added");
   }
 
-  setType(type: TransactionType): void {
-    this.formData.type = type;
+  confirmDelete(tx: Transaction, event?: Event): void {
+    event?.stopPropagation();
+    this.deleting.set(tx);
+  }
 
-    // Keep the chosen category only if it exists for the new type.
-    if (!this.categoryOptions.some((o) => o.value === this.formData.category)) {
-      this.formData.category = "";
+  async deleteTransaction(): Promise<void> {
+    const tx = this.deleting();
+    this.deleting.set(null);
+    if (!tx) return;
+    try {
+      await this.transactionService.delete(tx.id);
+      this.showToast("Transaction deleted");
+    } catch (err) {
+      console.error("Deleting the transaction failed", err);
+      this.showToast("The transaction could not be deleted");
     }
   }
 
@@ -277,74 +403,15 @@ export class TransactionsComponent implements OnInit, OnDestroy {
     return formatTime12(time);
   }
 
-  validate(): boolean {
-    const errors: Record<string, string> = {};
-
-    if (!this.formData.amount || this.formData.amount <= 0) {
-      errors["amount"] = "Amount must be greater than 0";
-    }
-
-    if (!this.formData.date) {
-      errors["date"] = "Date is required";
-    }
-
-    if (!this.formData.category) {
-      errors["category"] = "Category is required";
-    }
-
-    if (!this.formData.description || !this.formData.description.trim()) {
-      errors["description"] = "Description is required";
-    }
-
-    this.formErrors.set(errors);
-
-    return Object.keys(errors).length === 0;
-  }
-
-  async saveForm(): Promise<void> {
-    if (this.saving() || !this.validate()) {
-      return;
-    }
-
-    const data: NewTransaction = {
-      type: this.formData.type as TransactionType,
-      amount: Number(this.formData.amount),
-      category: this.formData.category,
-      date: this.formData.date,
-      time: this.formData.time || undefined,
-      description: this.formData.description.trim(),
-      paymentMethod: this.formData.paymentMethod || undefined,
-      notes: this.formData.notes || undefined,
-    };
-
-    const editingId = this.editingId();
-
-    this.saving.set(true);
-
-    try {
-      if (editingId) {
-        await this.transactionService.update(editingId, data);
-      } else {
-        await this.transactionService.add(data);
-      }
-
-      this.closeForm();
-    } finally {
-      this.saving.set(false);
-    }
-  }
-
-  confirmDelete(tx: Transaction): void {
-    this.deletingTx = tx;
-    this.showDeleteConfirm.set(true);
-  }
-
-  async deleteTransaction(): Promise<void> {
-    if (this.deletingTx) {
-      await this.transactionService.delete(this.deletingTx.id);
-      this.deletingTx = null;
-    }
-
-    this.showDeleteConfirm.set(false);
+  private showToast(message: string): void {
+    this.toast.set(message);
+    setTimeout(() => {
+      if (this.toast() === message) this.toast.set(null);
+    }, 3000);
   }
 }
+
+function countLabel(values: string[], noun: string): string {
+  return values.length <= 2 ? values.join(", ") : `${values.length} ${noun}`;
+}
+

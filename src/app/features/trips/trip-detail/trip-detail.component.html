@@ -1,0 +1,572 @@
+@if (!loaded()) {
+  <div class="skeleton head-skeleton" aria-hidden="true"></div>
+  <div class="skeleton block-skeleton" aria-hidden="true"></div>
+} @else if (!trip()) {
+  <div class="card">
+    <app-empty-state title="Trip not found" message="It may have been deleted." icon="search">
+      <div action><a class="btn" routerLink="/trips">All trips</a></div>
+    </app-empty-state>
+  </div>
+} @else {
+  @let t = trip()!;
+  @let fin = f()!;
+
+  <a class="back-link" routerLink="/trips">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg>
+    All trips
+  </a>
+
+  <!-- 1. Overview -->
+  <header class="trip-head card">
+    <div class="head-top">
+      <div class="head-names">
+        <h1 class="trip-title">{{ t.title }}</h1>
+        @if (t.location) {
+          <p class="trip-location">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
+            {{ t.location }}
+          </p>
+        }
+      </div>
+      <span class="status-badge" [class.is-active]="t.status === 'active'">{{ t.status === "active" ? "Active" : "Completed" }}</span>
+    </div>
+
+    <!-- 2. Dates -->
+    <dl class="dates">
+      <div>
+        <dt>Starts</dt>
+        <dd>{{ tripDate(t.startDate) }}@if (t.startTime) { · {{ time12(t.startTime) }} }</dd>
+      </div>
+      <div>
+        <dt>Ends</dt>
+        <dd>
+          @if (t.endDate) { {{ tripDate(t.endDate) }}@if (t.endTime) { · {{ time12(t.endTime) }} } } @else { Ongoing }
+        </dd>
+      </div>
+    </dl>
+
+    <div class="head-actions">
+      <button type="button" class="btn btn-sm btn-secondary" (click)="editingTrip.set(true)">Edit</button>
+      @if (t.status === "active") {
+        <button type="button" class="btn btn-sm" [disabled]="busy()" (click)="endTrip()">End Trip</button>
+      } @else {
+        <button type="button" class="btn btn-sm btn-secondary" [disabled]="busy()" (click)="reopenTrip()">Reopen Trip</button>
+      }
+      <button type="button" class="btn btn-sm btn-ghost danger-text" (click)="confirm.set({ kind: 'delete-trip' })">Delete</button>
+    </div>
+  </header>
+
+  <!-- 3. Summary strip -->
+  <section class="stats" aria-label="Trip summary">
+    <div class="stat card">
+      <span class="stat-label">Spent</span>
+      <span class="stat-value">{{ fin.totalExpenses | currencyFormat: symbol() }}</span>
+    </div>
+    <div class="stat card">
+      <span class="stat-label">Days</span>
+      <span class="stat-value">{{ fin.days }}</span>
+    </div>
+    <div class="stat card">
+      <span class="stat-label">Avg / day</span>
+      <span class="stat-value">{{ fin.averageDaily | currencyFormat: symbol() }}</span>
+    </div>
+    <div class="stat card">
+      <span class="stat-label">Transactions</span>
+      <span class="stat-value">{{ fin.transactionCount }}</span>
+    </div>
+  </section>
+
+  <!-- 4–6. About: description, members, other details -->
+  @if (t.description || t.members.length || t.details) {
+    <section class="card section">
+      <app-collapsible-section [(expanded)]="aboutOpen">
+        <h2 collapsible-header class="section-title">About</h2>
+        @if (t.description) {
+          <p class="prose">{{ t.description }}</p>
+        }
+        @if (t.members.length) {
+          <h3 class="section-label">Members</h3>
+          <ul class="chip-list" role="list">
+            @for (m of t.members; track $index) {
+              <li class="chip chip-static">{{ m }}</li>
+            }
+          </ul>
+        }
+        @if (t.details) {
+          <h3 class="section-label">Other details</h3>
+          <p class="prose">{{ t.details }}</p>
+        }
+      </app-collapsible-section>
+    </section>
+  }
+
+  <!-- 7–10. Balances, denominations, transfers, reconciliation -->
+  <section class="card section">
+    <app-collapsible-section [(expanded)]="balancesOpen">
+      <h2 collapsible-header class="section-title">Balances</h2>
+
+      <div class="balances">
+        @for (acc of ["cash", "online"]; track acc) {
+          @let isCash = acc === "cash";
+          <div class="balance">
+            <span class="balance-name">{{ isCash ? "Cash" : "Online / UPI" }}</span>
+            <span class="balance-now">{{ (isCash ? fin.expectedCash : fin.expectedOnline) | currencyFormat: symbol() }}</span>
+            <span class="balance-sub">
+              {{ t.status === "active" ? "now" : "at the end" }} · started with {{ (isCash ? fin.initialCash : fin.initialOnline) | currencyFormat: symbol() }}
+            </span>
+            <span class="balance-sub">Spent {{ (isCash ? fin.cashSpending : fin.onlineSpending) | currencyFormat: symbol() }}</span>
+            @if ((isCash ? fin.expectedCash : fin.expectedOnline) < 0) {
+              <span class="balance-warn">More was spent than this balance held. Record a transfer or top-up if money was added.</span>
+            }
+          </div>
+        }
+      </div>
+
+      @if (fin.unspecifiedSpending > 0) {
+        <p class="muted small">
+          {{ fin.unspecifiedSpending | currencyFormat: symbol() }} of spending has no payment method, so it isn't taken from either balance. Set Cash or an online method on those transactions to include it.
+        </p>
+      }
+
+      @if (t.initialCashDenominations?.length) {
+        <h3 class="section-label">Starting cash notes</h3>
+        <ul class="chip-list" role="list">
+          @for (d of t.initialCashDenominations; track d.value) {
+            <li class="chip chip-static">{{ symbol() }}{{ d.value }} × {{ d.count }}</li>
+          }
+        </ul>
+      }
+
+      <div class="row-actions">
+        <button type="button" class="btn btn-sm btn-secondary" (click)="openMoney('transfer')">Transfer</button>
+        <button type="button" class="btn btn-sm btn-secondary" (click)="openMoney('adjust')">Add / Remove</button>
+      </div>
+
+      <h3 class="section-label">Balance history</h3>
+      @if (ledger().length === 0) {
+        <p class="muted small">No transfers or adjustments yet. Moving money between cash and online (e.g. an ATM withdrawal) is a transfer, not spending.</p>
+      } @else {
+        <ul class="ledger" role="list">
+          @for (e of ledger(); track e.id) {
+            <li class="ledger-row">
+              <div class="ledger-main">
+                <span class="ledger-kind">{{ entryText(e) }}</span>
+                <span class="ledger-meta">
+                  {{ dateDisplay(e.date) }}@if (e.time) { · {{ time12(e.time) }} }@if (e.note) { · {{ e.note }} }
+                </span>
+                @if (e.cashDenominations?.length) {
+                  <span class="ledger-meta">
+                    @for (d of e.cashDenominations; track d.value; let last = $last) { {{ symbol() }}{{ d.value }}×{{ d.count }}@if (!last) {, } }
+                  </span>
+                }
+              </div>
+              <span class="ledger-amount" [class.neg]="e.kind === 'adjustment' && e.direction === 'remove'">
+                {{ e.kind === "adjustment" && e.direction === "remove" ? "−" : "" }}{{ e.amount | currencyFormat: symbol() }}
+              </span>
+              <button type="button" class="icon-btn" [attr.aria-label]="'Delete ' + entryText(e) + ' entry'" (click)="confirm.set({ kind: 'delete-entry', entry: e })">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /></svg>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+
+      <h3 class="section-label">Counted balances</h3>
+      <p class="muted small">Optional: enter what you actually have, to see whether it matches what LifeOS expects.</p>
+      <div class="counted">
+        <label class="form-group">
+          <span class="form-label">Cash counted</span>
+          <input type="number" inputmode="decimal" min="0" step="0.01" class="form-control" [ngModel]="countedCash()" (ngModelChange)="countedCash.set($event)" />
+        </label>
+        <label class="form-group">
+          <span class="form-label">Online counted</span>
+          <input type="number" inputmode="decimal" min="0" step="0.01" class="form-control" [ngModel]="countedOnline()" (ngModelChange)="countedOnline.set($event)" />
+        </label>
+        <button type="button" class="btn btn-sm" [disabled]="busy()" (click)="saveCounted()">Save</button>
+      </div>
+      @if (fin.reconciliation.cash !== null || fin.reconciliation.online !== null) {
+        <ul class="recon" role="list">
+          @for (r of [{ name: "Cash", diff: fin.reconciliation.cash }, { name: "Online", diff: fin.reconciliation.online }]; track r.name) {
+            @if (r.diff !== null) {
+              <li [class.ok]="r.diff === 0" [class.off]="r.diff !== 0">
+                @if (r.diff === 0) {
+                  ✓ {{ r.name }} matches exactly.
+                } @else if (r.diff > 0) {
+                  {{ r.name }}: {{ r.diff | currencyFormat: symbol() }} more than expected — an income or top-up may be unrecorded.
+                } @else {
+                  {{ r.name }}: {{ -r.diff | currencyFormat: symbol() }} less than expected — some spending may be unrecorded.
+                }
+              </li>
+            }
+          }
+        </ul>
+      }
+    </app-collapsible-section>
+  </section>
+
+  <!-- 11. Transactions -->
+  <section class="card section">
+    <app-collapsible-section [(expanded)]="txOpen">
+      <h2 collapsible-header class="section-title">Transactions <span class="count">{{ tripTransactions().length }}</span></h2>
+      <div class="row-actions">
+        <button type="button" class="btn btn-sm" (click)="addingTx.set(true)">Add Transaction</button>
+        <button type="button" class="btn btn-sm btn-secondary" (click)="openLink()">Link Existing</button>
+        @if (tripTransactions().length) {
+          <a class="btn btn-sm btn-ghost" routerLink="/transactions" [queryParams]="{ trip: t.id }">Open in Transactions</a>
+        }
+      </div>
+      @if (tripTransactions().length === 0) {
+        <p class="muted small">No transactions yet. Add one here, or link ones you already recorded. While the trip is active, new transactions dated within it are tagged automatically.</p>
+      } @else {
+        <ul class="tx-list" role="list">
+          @for (tx of tripTransactions(); track tx.id) {
+            <li class="tx-row">
+              <button type="button" class="tx-main" (click)="openTx(tx)">
+                <span class="tx-desc">{{ tx.description }}</span>
+                <span class="tx-meta">
+                  {{ dateDisplay(tx.date) }}@if (tx.time) { · {{ time12(tx.time) }} } · {{ tx.category }}@if (tx.paymentMethod) { · {{ tx.paymentMethod }} }
+                </span>
+                @if (tx.tripMemory) { <span class="tx-memory">“{{ tx.tripMemory }}”</span> }
+              </button>
+              <span class="tx-amount" [class.income]="tx.type === 'income'">
+                {{ tx.type === "income" ? "+" : "−" }}{{ tx.amount | currencyFormat: symbol() }}
+              </span>
+              <div class="tx-actions">
+                <button type="button" class="icon-btn" [attr.aria-label]="'Edit ' + tx.description" (click)="editingTx.set(tx)">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                </button>
+                <button type="button" class="icon-btn" [attr.aria-label]="'Remove ' + tx.description + ' from this trip'" (click)="confirm.set({ kind: 'untag', tx })">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+                </button>
+              </div>
+            </li>
+          }
+        </ul>
+      }
+    </app-collapsible-section>
+  </section>
+
+  <!-- 12. Spending analysis -->
+  <section class="card section">
+    <app-collapsible-section [(expanded)]="analysisOpen">
+      <h2 collapsible-header class="section-title">Spending analysis</h2>
+      @if (fin.totalExpenses === 0) {
+        <p class="muted small">Analysis appears once this trip has expenses.</p>
+      } @else {
+        <h3 class="section-label">Cash vs online</h3>
+        <div class="split" role="img" [attr.aria-label]="'Cash ' + money(fin.cashSpending) + ', online ' + money(fin.onlineSpending) + (fin.unspecifiedSpending ? ', not recorded ' + money(fin.unspecifiedSpending) : '')">
+          @if (fin.cashSpending > 0) { <span class="seg seg-cash" [style.flex-grow]="fin.cashSpending"></span> }
+          @if (fin.onlineSpending > 0) { <span class="seg seg-online" [style.flex-grow]="fin.onlineSpending"></span> }
+          @if (fin.unspecifiedSpending > 0) { <span class="seg seg-none" [style.flex-grow]="fin.unspecifiedSpending"></span> }
+        </div>
+        <ul class="split-legend" role="list">
+          <li><span class="dot seg-cash"></span>Cash {{ fin.cashSpending | currencyFormat: symbol() }}</li>
+          <li><span class="dot seg-online"></span>Online {{ fin.onlineSpending | currencyFormat: symbol() }}</li>
+          @if (fin.unspecifiedSpending > 0) { <li><span class="dot seg-none"></span>Not recorded {{ fin.unspecifiedSpending | currencyFormat: symbol() }}</li> }
+        </ul>
+
+        <h3 class="section-label">By category</h3>
+        <ul class="cat-list" role="list">
+          @for (c of fin.categories; track c.category) {
+            <li class="cat-row">
+              <div class="cat-top">
+                <span class="cat-name"><span class="dot" [style.background]="catColor(c.category)"></span>{{ c.category }}</span>
+                <span class="cat-amt">{{ c.amount | currencyFormat: symbol() }} <span class="muted">· {{ c.percentage }}%</span></span>
+              </div>
+              <div class="bar-track" aria-hidden="true"><div class="bar-fill" [style.width.%]="(c.amount / maxCategory()) * 100" [style.background]="catColor(c.category)"></div></div>
+            </li>
+          }
+        </ul>
+
+        @if (fin.daily.length > 1) {
+          <h3 class="section-label">Day by day</h3>
+          @let bw = 100 / fin.daily.length;
+          <svg class="daily" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="Spending per day; details in the list below">
+            @for (d of fin.daily; track d.date; let i = $index) {
+              @let h = (d.amount / maxDaily()) * 36;
+              <rect [attr.x]="i * bw + bw * 0.15" [attr.y]="40 - h" [attr.width]="bw * 0.7" [attr.height]="h" rx="0.6" class="daily-bar" [class.peak]="fin.highestDay?.date === d.date">
+                <title>{{ dateDisplay(d.date) }}: {{ money(d.amount) }}</title>
+              </rect>
+            }
+          </svg>
+          <div class="daily-axis"><span>{{ dateDisplay(fin.daily[0].date) }}</span><span>{{ dateDisplay(fin.daily[fin.daily.length - 1].date) }}</span></div>
+          <table class="visually-hidden">
+            <caption>Spending per day</caption>
+            <tr><th>Day</th><th>Spent</th></tr>
+            @for (d of fin.daily; track d.date) { <tr><td>{{ d.date }}</td><td>{{ money(d.amount) }}</td></tr> }
+          </table>
+        }
+
+        <dl class="facts">
+          <div><dt>Average per day</dt><dd>{{ fin.averageDaily | currencyFormat: symbol() }}</dd></div>
+          @if (fin.highestDay) {
+            <div><dt>Highest day</dt><dd>{{ dateDisplay(fin.highestDay.date) }} · {{ fin.highestDay.amount | currencyFormat: symbol() }}</dd></div>
+          }
+          @if (fin.largestExpense) {
+            <div><dt>Largest expense</dt><dd>{{ fin.largestExpense.description }} · {{ fin.largestExpense.amount | currencyFormat: symbol() }}</dd></div>
+          }
+          @if (fin.totalIncome > 0) {
+            <div><dt>Money received</dt><dd>{{ fin.totalIncome | currencyFormat: symbol() }}</dd></div>
+          }
+          @if (fin.transfersToCash > 0 || fin.transfersToOnline > 0) {
+            <div><dt>Transfers (not spending)</dt><dd>To cash {{ fin.transfersToCash | currencyFormat: symbol() }} · To online {{ fin.transfersToOnline | currencyFormat: symbol() }}</dd></div>
+          }
+        </dl>
+      }
+    </app-collapsible-section>
+  </section>
+
+  <!-- 13. Itinerary -->
+  @if (t.roadmap.length) {
+    <section class="card section">
+      <app-collapsible-section [(expanded)]="itineraryOpen">
+        <h2 collapsible-header class="section-title">Itinerary</h2>
+        <ol class="roadmap">
+          @for (r of t.roadmap; track r.id) {
+            <li>
+              <span class="road-title">{{ r.title }}</span>
+              @if (r.date) { <span class="road-date">{{ tripDate(r.date) }}</span> }
+              @if (r.notes) { <span class="road-notes">{{ r.notes }}</span> }
+            </li>
+          }
+        </ol>
+      </app-collapsible-section>
+    </section>
+  }
+
+  <!-- 14. Memories -->
+  <section class="card section">
+    <app-collapsible-section [(expanded)]="memoriesOpen">
+      <h2 collapsible-header class="section-title">Memories</h2>
+      @if (t.memories.length) {
+        <ul class="memories" role="list">
+          @for (m of t.memories; track m.id) {
+            <li>
+              <span>{{ m.text }}</span>
+              <button type="button" class="icon-btn" aria-label="Delete memory" (click)="confirm.set({ kind: 'delete-memory', id: m.id })">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+      <form class="memory-add" (ngSubmit)="addMemory()">
+        <input class="form-control" name="memory" maxlength="500" placeholder="Add a memory point…" aria-label="New memory point" [ngModel]="newMemory()" (ngModelChange)="newMemory.set($event)" />
+        <button type="submit" class="btn btn-sm" [disabled]="!newMemory().trim() || busy()">Add</button>
+      </form>
+    </app-collapsible-section>
+  </section>
+
+  <!-- 15. Photos & links -->
+  @if (t.links.length) {
+    <section class="card section">
+      <app-collapsible-section [(expanded)]="linksOpen">
+        <h2 collapsible-header class="section-title">Photos & links</h2>
+        <ul class="links" role="list">
+          @for (l of t.links; track l.id) {
+            <li>
+              @if (isUrl(l.url)) {
+                <a [href]="l.url" target="_blank" rel="noopener noreferrer">{{ l.label || l.url }}</a>
+              } @else {
+                <span>{{ l.label || l.url }}</span>
+              }
+            </li>
+          }
+        </ul>
+      </app-collapsible-section>
+    </section>
+  }
+
+  <!-- 16. AI trip summary -->
+  <section class="card section">
+    <app-collapsible-section [(expanded)]="aiOpen">
+      <h2 collapsible-header class="section-title">AI trip summary</h2>
+      @if (t.aiSummary; as s) {
+        @if (aiStale()) {
+          <div class="notice notice-warning">This trip changed after the summary was written. Regenerate to include the latest details.</div>
+        }
+        <p class="prose narrative">{{ s.narrative }}</p>
+        @if (s.highlights.length) {
+          <h3 class="section-label">Highlights</h3>
+          <ul class="bullets">@for (x of s.highlights; track $index) { <li>{{ x }}</li> }</ul>
+        }
+        @if (s.financialAnalysis.length) {
+          <h3 class="section-label">Financial analysis</h3>
+          <ul class="bullets">@for (x of s.financialAnalysis; track $index) { <li>{{ x }}</li> }</ul>
+        }
+        @if (s.savingTips.length) {
+          <h3 class="section-label">Saving tips</h3>
+          <ul class="bullets">@for (x of s.savingTips; track $index) { <li>{{ x }}</li> }</ul>
+        }
+        <p class="muted small">Generated {{ dateDisplay(s.generatedAt.slice(0, 10)) }} by AI from this trip's details. Check figures against the analysis above.</p>
+      } @else {
+        <p class="muted small">
+          A written recap of the trip, with spending analysis and saving tips, built only from the details recorded here.
+          It sends this trip's title, description, location, dates, members, itinerary, memories and its transactions' descriptions and amounts to your connected AI provider. Notes and other trips are never sent.
+        </p>
+      }
+
+      @if (aiError(); as view) {
+        <app-ai-status-card [view]="view" (action)="onAiAction($event)" />
+      }
+
+      @if (aiConnected()) {
+        <button type="button" class="btn btn-sm" [disabled]="aiBusy()" (click)="generateSummary()" [attr.aria-busy]="aiBusy()">
+          @if (aiBusy()) { Writing summary… } @else if (t.aiSummary) { Regenerate } @else { Generate summary }
+        </button>
+      } @else {
+        <button type="button" class="btn btn-sm btn-secondary" (click)="connectAi()">Connect AI to generate</button>
+      }
+    </app-collapsible-section>
+  </section>
+
+  <!-- Dialogs -->
+  @if (editingTrip()) {
+    <app-trip-form-dialog [trip]="t" (saved)="onTripSaved()" (closed)="editingTrip.set(false)" />
+  }
+  @if (addingTx()) {
+    <app-transaction-form-dialog [presetTripId]="t.id" (saved)="onTxSaved($event)" (closed)="addingTx.set(false)" />
+  }
+  @if (editingTx(); as tx) {
+    <app-transaction-form-dialog [transaction]="tx" (saved)="onTxSaved($event)" (closed)="editingTx.set(null)" />
+  }
+
+  @if (linking()) {
+    <div class="dialog-overlay" (click)="closeLink()">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="link-title" (click)="$event.stopPropagation()">
+        <div class="dialog-header">
+          <h2 class="dialog-title" id="link-title">Link transactions</h2>
+          <button type="button" class="icon-btn" aria-label="Close" (click)="closeLink()">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+          </button>
+        </div>
+        <div class="dialog-body">
+          <input type="search" class="form-control" placeholder="Search description, category or amount…" aria-label="Search transactions" [ngModel]="linkSearch()" (ngModelChange)="linkSearch.set($event)" />
+          <label class="switch-row">
+            <input type="checkbox" [ngModel]="linkShowAll()" (ngModelChange)="linkShowAll.set($event)" />
+            Show all transactions (outside the trip dates, or on other trips)
+          </label>
+          @if (linkCandidates().length === 0) {
+            <p class="muted small">No matching transactions{{ linkShowAll() ? "" : " within the trip dates" }}.</p>
+          } @else {
+            <ul class="pick-list" role="list">
+              @for (tx of linkCandidates(); track tx.id) {
+                <li>
+                  <label class="pick-row">
+                    <input type="checkbox" [checked]="linkSelected().has(tx.id)" (change)="toggleLink(tx.id)" />
+                    <span class="pick-main">
+                      <span class="tx-desc">{{ tx.description }}</span>
+                      <span class="tx-meta">
+                        {{ dateDisplay(tx.date) }} · {{ tx.category }}@if (tripTitle(tx.tripId); as other) { · moves from “{{ other }}” }
+                      </span>
+                    </span>
+                    <span class="tx-amount" [class.income]="tx.type === 'income'">{{ tx.amount | currencyFormat: symbol() }}</span>
+                  </label>
+                </li>
+              }
+            </ul>
+          }
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-secondary" (click)="closeLink()">Cancel</button>
+          <button type="button" class="btn" [disabled]="linkSelected().size === 0 || busy()" (click)="linkSelectedTransactions()">
+            Add {{ linkSelected().size || "" }} to trip
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+
+  @if (moneyDialog(); as md) {
+    <div class="dialog-overlay" (click)="closeMoney()">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="money-title" (click)="$event.stopPropagation()">
+        <div class="dialog-header">
+          <h2 class="dialog-title" id="money-title">{{ md.kind === "transfer" ? "Transfer between balances" : "Add or remove money" }}</h2>
+          <button type="button" class="icon-btn" aria-label="Close" (click)="closeMoney()">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+          </button>
+        </div>
+        <form (ngSubmit)="saveMoney()" novalidate>
+          <div class="dialog-body">
+            @if (md.kind === "transfer") {
+              <p class="muted small">Moves money from one balance to the other. It is not income or spending.</p>
+              <div class="segmented" role="group" aria-label="Direction">
+                <button type="button" [attr.aria-pressed]="moneyFrom() === 'online'" (click)="moneyFrom.set('online')">Online → Cash</button>
+                <button type="button" [attr.aria-pressed]="moneyFrom() === 'cash'" (click)="moneyFrom.set('cash')">Cash → Online</button>
+              </div>
+              <p class="muted small">Available in {{ accountLabel[moneyFrom()] }}: {{ (moneyFrom() === "cash" ? fin.expectedCash : fin.expectedOnline) | currencyFormat: symbol() }}</p>
+            } @else {
+              <p class="muted small">For a top-up, money received for the trip, or a correction. It is not counted as spending.</p>
+              <div class="segmented" role="group" aria-label="Balance">
+                <button type="button" [attr.aria-pressed]="moneyAccount() === 'cash'" (click)="moneyAccount.set('cash')">Cash</button>
+                <button type="button" [attr.aria-pressed]="moneyAccount() === 'online'" (click)="moneyAccount.set('online')">Online / UPI</button>
+              </div>
+              <div class="segmented" role="group" aria-label="Add or remove">
+                <button type="button" [attr.aria-pressed]="moneyDirection() === 'add'" (click)="moneyDirection.set('add')">Add</button>
+                <button type="button" [attr.aria-pressed]="moneyDirection() === 'remove'" (click)="moneyDirection.set('remove')">Remove</button>
+              </div>
+            }
+
+            <div class="form-group">
+              <label class="form-label" for="money-amount">Amount *</label>
+              <input id="money-amount" name="amount" type="number" inputmode="decimal" min="0" step="0.01" class="form-control" [ngModel]="moneyAmount()" (ngModelChange)="moneyAmount.set($event)" />
+            </div>
+
+            @if (moneyCashReceived()) {
+              <button type="button" class="btn btn-sm btn-ghost" (click)="moneyShowDenoms.set(!moneyShowDenoms())" [attr.aria-expanded]="moneyShowDenoms()">
+                {{ moneyShowDenoms() ? "Hide" : "Add" }} cash notes received (optional)
+              </button>
+              @if (moneyShowDenoms()) {
+                <app-denomination-input
+                  [value]="moneyDenoms()"
+                  [currencyCode]="currencyCode()"
+                  [symbol]="symbol()"
+                  [target]="moneyAmount()"
+                  label="Notes received"
+                  (valueChange)="moneyDenoms.set($event)"
+                  (useTotal)="moneyAmount.set($event)"
+                />
+              }
+            }
+
+            <div class="pair">
+              <div class="form-group">
+                <span class="form-label">Date</span>
+                <app-date-field [value]="moneyDate()" (valueChange)="moneyDate.set($event)" ariaLabel="Date" />
+              </div>
+              <div class="form-group">
+                <span class="form-label">Time</span>
+                <app-time-field [value]="moneyTime()" (valueChange)="moneyTime.set($event)" ariaLabel="Time" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="money-note">Note</label>
+              <input id="money-note" name="note" class="form-control" maxlength="200" placeholder="e.g. ATM near the beach" [ngModel]="moneyNote()" (ngModelChange)="moneyNote.set($event)" />
+            </div>
+            @if (moneyError(); as e) {
+              <div class="notice notice-error" role="alert">{{ e }}</div>
+            }
+          </div>
+          <div class="dialog-actions">
+            <button type="button" class="btn btn-secondary" (click)="closeMoney()">Cancel</button>
+            <button type="submit" class="btn" [disabled]="busy()">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  }
+
+  <app-confirm-dialog
+    [open]="!!confirm()"
+    [title]="confirmTitle()"
+    [message]="confirmMessage()"
+    [confirmText]="confirm()?.kind === 'untag' ? 'Remove' : 'Delete'"
+    [danger]="true"
+    (confirmed)="onConfirm()"
+    (cancelled)="confirm.set(null)"
+  />
+}
+
+@if (message(); as m) {
+  <div class="toast" [class.toast-error]="m.tone === 'error'" role="status">{{ m.text }}</div>
+}

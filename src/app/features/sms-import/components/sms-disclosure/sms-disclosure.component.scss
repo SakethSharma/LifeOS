@@ -1,0 +1,81 @@
+.sms-disclosure {
+  display: grid;
+  gap: 12px;
+}
+
+h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.lead,
+.caption {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.caption {
+  font-size: 0.8rem;
+}
+
+.facts {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+
+  div {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface-2);
+  }
+
+  dt {
+    font-weight: 600;
+    font-size: 0.85rem;
+    margin-bottom: 2px;
+  }
+
+  dd {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+  }
+}
+
+.period {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+
+  legend {
+    font-weight: 600;
+    font-size: 0.85rem;
+    margin-bottom: 6px;
+  }
+}
+
+.period-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  cursor: pointer;
+
+  &.selected {
+    border-color: var(--primary);
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

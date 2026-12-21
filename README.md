@@ -18,7 +18,7 @@ provider.
 
 ```
 App (browser / Android)  ──HTTPS──▶  LifeOS AI backend (Netlify Functions)  ──▶  OpenAI / Gemini / Anthropic
-                                     netlify/functions/ai-*.mts
+                                     netlify/functions/ai.mts
 ```
 
 - **Connect**: the user pastes a key in **Info → AI Insights → Connect AI to LifeOS**. The app
@@ -109,6 +109,9 @@ key.
 | `AI_ANTHROPIC_MODEL` | No | Defaults to `claude-haiku-4-5-20251001`. |
 | `AI_PROVIDER_TIMEOUT_MS` | No | Defaults to `9000`, which keeps provider calls inside Netlify's default 10-second function limit. Raise it only if your site's function timeout is higher. |
 | `AI_ALLOWED_ORIGINS` | No | Extra comma-separated CORS origins. `https://localhost` and `capacitor://localhost` (the Android app) are always allowed. |
+| `LIFEOS_SITE_ROLE` | API site only | `api` on the API-only site (below). Leave it unset on the website. |
+| `AI_ACCESS_CODE_SHA256` | API site only | SHA-256 (hex) of the owner access code. Required when `LIFEOS_SITE_ROLE=api`; without it every AI request fails closed. |
+| `AI_CREDENTIAL_MAX_AGE_DAYS` | No | API site only: sealed credentials older than this are refused (default `90`, 1–365); the app then asks for the key again. |
 
 Without `AI_CREDENTIAL_SECRET` the app still works. AI shows "There's an issue
 connecting to AI right now" and nothing else is affected.
@@ -140,10 +143,128 @@ npm run serve:local        # → http://localhost:8080
 ### Android (Capacitor) app
 
 The Android web view runs from `https://localhost`, so it can't reach the
-backend by a relative path. Set `AI_BACKEND_NATIVE_BASE_URL` in
-`src/app/core/ai/ai-backend.config.ts` to your deployed site URL (for example
-`https://your-site.netlify.app`) before building the APK. While it's empty,
-the Android app shows "AI isn't available here yet" and everything else works.
+backend by a relative path, and it can't use the password-protected website
+either (its `/api/ai/*` routes answer the app with a login page). The app uses
+the **API-only site** below.
+
+How the app learns the address (first match wins):
+
+1. **Entered on the phone**: Info → AI → Backend access → AI service address.
+   Takes effect immediately; no rebuild needed.
+2. **Compiled in**: `LIFEOS_AI_BACKEND_URL` (a public `https://` origin, not a
+   secret) from the environment or the git-ignored `.env`, used by
+   `npm run build:android`; the APK workflow passes the repository variable of
+   the same name.
+3. Neither: AI shows "AI isn't set up in this app yet" with a button to enter it.
+
+Build the Android app (web build with the address → `cap sync` → APKs):
+
+```
+npm run build:android                  # web build + sync only
+npm run build:android -- --apk=standard
+npm run build:android -- --apk=sms     # flavor with SMS Transaction Import
+npm run build:android -- --apk=all
+```
+
+Don't use plain `npm run build` + `npx cap sync` for the APK: that build has
+no AI address compiled in (it then has to be entered on the phone).
+
+**Check connection** (Info → AI → Backend access) tests each step and names
+the first failure: no address, offline, DNS, TLS certificate, timeout,
+password-protected site, not a LifeOS service, CORS, missing
+`AI_CREDENTIAL_SECRET` / `AI_ACCESS_CODE_SHA256` on the server, missing or
+wrong access code, and finally the provider key (invalid, expired credential,
+quota…). On Android the reachability step uses native HTTP, which reports the
+real network error the web view hides. It sends only the access-code header to
+the configured HTTPS address. "Recent AI requests" lists route, host, status,
+outcome and duration, never headers or bodies.
+
+### Android AI backend
+
+The website can stay private (Netlify site protection), because the Android
+app uses a **second, API-only Netlify site** built from the same repository:
+
+| | Website | API-only site |
+| --- | --- | --- |
+| `LIFEOS_SITE_ROLE` | unset | `api` |
+| Publishes | the LifeOS app | a placeholder page and `robots.txt` only (`scripts/netlify-build.mjs`) |
+| Called by | the browser, same origin | the Android app |
+| Access code | not used | required on every `/api/ai/*` request (`x-lifeos-access`); fails closed without `AI_ACCESS_CODE_SHA256` |
+| CORS | `https://localhost`, `capacitor://localhost`, `http://localhost` | `https://localhost` only |
+| Sealed credentials | never expire | expire after `AI_CREDENTIAL_MAX_AGE_DAYS` (90) |
+| `AI_CREDENTIAL_SECRET` | its own | a **different** one |
+
+Both sites rate-limit the AI routes to 30 requests per minute per IP
+(`netlify/functions/ai.mts`, Netlify code-based rate limiting, one rule —
+the Free plan allows two per project). Over the limit, Netlify answers 429
+and the app shows "Too many requests".
+
+The **owner access code** is a random code only you know. You type it into
+the Android app once (Info → AI → Backend access); it's saved only on that
+phone and sent only to the API site's HTTPS address. It's never part of the
+APK, the repository, GitHub variables or the workflow, and the API site
+stores only its SHA-256. Create one in your own terminal (it's printed there
+once — store it in your password manager):
+
+```
+node -e "const c=require('crypto');const code=c.randomBytes(32).toString('base64url');console.log('Access code (for the phone): '+code);console.log('AI_ACCESS_CODE_SHA256 (for Netlify): '+c.createHash('sha256').update(code).digest('hex'))"
+```
+
+To replace it, generate a new pair, update `AI_ACCESS_CODE_SHA256` on the API
+site, and enter the new code on the phone.
+
+Setting up the API-only site (once):
+
+1. Netlify → Add new project → Import from Git → this repository. Name it,
+   e.g. `lifeos-ssv-api` → `https://lifeos-ssv-api.netlify.app`.
+2. Site configuration → Environment variables:
+   `LIFEOS_SITE_ROLE=api`, `AI_CREDENTIAL_SECRET=<a new random secret>`
+   (not the website's), `AI_ACCESS_CODE_SHA256=<hash from the command above>`.
+3. Do **not** enable password protection on this site (the app can't log in;
+   the access code protects it). Deploy.
+4. Check it: `curl https://lifeos-ssv-api.netlify.app/api/ai/health` should
+   answer `{"success":true,"service":"lifeos-ai","siteRole":"api",…}` with
+   `credentialSecretConfigured` and `accessConfigured` both `true`.
+5. Give the app the address: GitHub repository variable
+   `LIFEOS_AI_BACKEND_URL` (for the workflow), `.env` (for
+   `npm run build:android`), or type it on the phone.
+6. On the phone: Info → AI → Backend access → address and access code →
+   Check connection → connect your provider key. Keys saved on the website
+   don't carry over (different secret), so connect the key once in the app.
+
+### SMS Transaction Import (Android, `smsImport` flavor)
+
+Imports bank, UPI and card transactions from SMS, on the phone only. Only the
+`smsImport` build flavor contains the native plugin and declares `READ_SMS`;
+the default `standard` flavor, the website and iOS have no SMS code path.
+
+- **Consent**: a prominent in-app disclosure (Home, once, and Settings → SMS
+  Transaction Import) explains what is accessed, what is kept and that nothing
+  leaves the phone. Android's permission dialog is shown only after the user
+  taps "Agree & continue". Consent is recorded with a version number.
+- **Permissions**: `READ_SMS` only. No `RECEIVE_SMS`, no background receiver,
+  not the default SMS app. New messages are picked up when LifeOS opens or
+  resumes, and while it's open (a `ContentObserver` signals "inbox changed",
+  with no content).
+- **Pipeline** (`src/app/features/sms-import/`): native query (date window,
+  paged) → rule-based classification (`utils/sms-parser.util.ts`, no AI): OTPs,
+  promotions, reminders, failed/pending, balance-only, self-transfers and
+  personal phone numbers are ignored. A transaction needs a money-movement word,
+  a valid amount and an account/card/UPI/reference; otherwise it goes to Review.
+  Then extraction (amount, direction, date and time from the text with the
+  receive time kept, mode, bank, payee/sender, reference), dedup (message hash,
+  bank reference, re-sent identical alerts, same amount ±1 day → Review), and
+  one atomic write through the normal transaction table with its sort key,
+  automatic trip tagging, `notes: NOTES_NEEDED` and a description such as
+  "UPI payment of ₹450 to Swiggy".
+- **Stored**: only extracted fields (`importDetails`), never message text.
+  Skipped messages leave a one-way hash for 200 days.
+- **User control**: on/off, Sync now, Review, delete all SMS-imported
+  transactions (which also turns import off), reset scan history.
+- **Distribution**: see [docs/google-play-sms.md](docs/google-play-sms.md).
+  Google Play requires an approved Permissions Declaration. When sideloaded,
+  Android 13+ may block the permission until "Allow restricted settings" is
+  enabled for LifeOS, and Play Protect may block the install.
 
 ### Tests
 

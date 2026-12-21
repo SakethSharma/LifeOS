@@ -5,6 +5,7 @@ import { SMS_HISTORY_OPTIONS } from '../../models/sms-import.model';
 import type { SmsHistoryMonths } from '../../models/sms-import.model';
 import type { SmsScanStage } from '../../engine/sms-import.engine';
 import { SmsReviewComponent } from '../sms-review/sms-review.component';
+import { SmsDisclosureComponent } from '../sms-disclosure/sms-disclosure.component';
 
 const STAGE_MESSAGES: Record<SmsScanStage, string[]> = {
   connecting: ['Connecting to your local messages…'],
@@ -15,11 +16,15 @@ const STAGE_MESSAGES: Record<SmsScanStage, string[]> = {
   done: ['Updating your LifeOS dashboard…'],
 };
 
-/** Settings → SMS Import: onboarding, permission, history period, scan status and review. */
+/**
+ * Settings → SMS Transaction Import: disclosure and consent, permission,
+ * on/off, history period, status and counts, sync, review, troubleshooting,
+ * privacy, and deleting imported data.
+ */
 @Component({
   selector: 'app-sms-import-card',
   standalone: true,
-  imports: [SmsReviewComponent],
+  imports: [SmsReviewComponent, SmsDisclosureComponent],
   templateUrl: './sms-import-card.component.html',
   styleUrl: './sms-import-card.component.scss',
 })
@@ -37,9 +42,23 @@ export class SmsImportCardComponent {
   progress = this.sms.progress;
   outcome = this.sms.lastOutcome;
   reviewCount = this.sms.reviewCount;
+  importedCount = this.sms.importedCount;
+  hasConsent = this.sms.hasConsent;
+  confirmingDelete = signal(false);
+  deleteMessage = signal<string | null>(null);
+  actionError = signal<string | null>(null);
 
-  /** Period picked during onboarding (Current month by default). */
-  chosenMonths = signal<SmsHistoryMonths>(1);
+  permissionText = computed(() => {
+    switch (this.permission()) {
+      case 'granted':
+        return 'Allowed';
+      case 'denied':
+        return 'Not allowed (change it in Android Settings)';
+      default:
+        return 'Not asked yet';
+    }
+  });
+
   confirmingReset = signal(false);
   showReview = signal(false);
   busy = signal(false);
@@ -60,7 +79,7 @@ export class SmsImportCardComponent {
   statusText = computed(() => {
     switch (this.state().lastScanStatus) {
       case 'success':
-        return 'Last scan completed';
+        return this.state().enabled ? 'On — working' : 'Off';
       case 'failed':
         return "Last scan didn't finish — nothing was changed. Try again.";
       case 'permission_denied':
@@ -68,7 +87,7 @@ export class SmsImportCardComponent {
       case 'unavailable':
         return 'SMS reading is not available on this device.';
       default:
-        return 'Not scanned yet';
+        return this.state().enabled ? 'On — not synced yet' : 'Off';
     }
   });
 
@@ -78,10 +97,13 @@ export class SmsImportCardComponent {
     switch (o.status) {
       case 'success': {
         const s = o.summary;
+        const trips = s.tripAmbiguous
+          ? ` ${s.tripAmbiguous} happened during overlapping trips — tag them from the trip page.`
+          : '';
         if (s.imported === 0 && s.awaitingReview === 0) return 'All caught up — no new transactions found.';
         const parts = [`${s.imported} imported`];
         if (s.awaitingReview) parts.push(`${s.awaitingReview} to review`);
-        return `${parts.join(', ')} · ${s.checked} messages checked, ${s.ignored} ignored`;
+        return `${parts.join(', ')} · ${s.checked} messages checked, ${s.ignored} ignored.${trips}`;
       }
       case 'failed':
         return "The scan didn't finish. Your transactions are unchanged — tap Scan messages now to retry.";
@@ -108,8 +130,24 @@ export class SmsImportCardComponent {
     return this.settings.currencySymbol();
   }
 
-  async enable(): Promise<void> {
-    await this.run(() => this.sms.enable(this.chosenMonths()));
+  /** The disclosure's "Agree" tap: record consent, then Android's permission dialog, then the first import. */
+  async onAgree(months: SmsHistoryMonths): Promise<void> {
+    await this.run(async () => {
+      await this.sms.acceptDisclosure();
+      await this.sms.enable(months);
+    });
+  }
+
+  async deleteImported(): Promise<void> {
+    await this.run(async () => {
+      const deleted = await this.sms.deleteImportedData();
+      this.deleteMessage.set(
+        deleted === 0
+          ? 'No SMS-imported transactions to delete. SMS import is now off.'
+          : `Deleted ${deleted} SMS-imported transaction${deleted === 1 ? '' : 's'}. SMS import is now off.`,
+      );
+    });
+    this.confirmingDelete.set(false);
   }
 
   async requestPermission(): Promise<void> {
@@ -143,8 +181,12 @@ export class SmsImportCardComponent {
   private async run(action: () => Promise<unknown>): Promise<void> {
     if (this.busy()) return;
     this.busy.set(true);
+    this.actionError.set(null);
     try {
       await action();
+    } catch (err) {
+      this.actionError.set(err instanceof Error && err.message === 'An SMS scan is running' ? 'Wait for the current sync to finish, then try again.' : "That didn't work. Nothing was changed — please try again.");
+      console.warn('[lifeos-sms] action failed', err instanceof Error ? err.name : 'unknown');
     } finally {
       this.busy.set(false);
     }

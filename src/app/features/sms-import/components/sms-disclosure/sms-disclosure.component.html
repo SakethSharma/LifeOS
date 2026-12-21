@@ -1,0 +1,62 @@
+<section class="sms-disclosure" aria-labelledby="sms-disclosure-title">
+  <h3 id="sms-disclosure-title">Import transactions from your SMS</h3>
+  <p class="lead">
+    LifeOS can read the SMS messages on this phone to find bank, UPI and card
+    transaction alerts and add them to your transactions automatically.
+  </p>
+
+  <dl class="facts">
+    <div>
+      <dt>What LifeOS accesses</dt>
+      <dd>
+        Android's SMS permission lets LifeOS read <strong>all</strong> SMS in your inbox — Android has no
+        "transaction messages only" permission. LifeOS then checks each message on this phone and uses only
+        genuine transaction alerts. OTPs, offers, reminders, failed payments and personal messages are skipped.
+      </dd>
+    </div>
+    <div>
+      <dt>What is saved</dt>
+      <dd>
+        For each transaction: amount, date and time, debit or credit, payment mode, bank, payee or sender,
+        the last 4 digits of the account or card, and the bank reference. The message text itself is not saved.
+      </dd>
+    </div>
+    <div>
+      <dt>Where it goes</dt>
+      <dd>
+        Nowhere. SMS messages and the details above stay on this phone. They are not sent to LifeOS servers,
+        AI providers, advertisers or analytics. If you use AI features, they receive only totals and amounts as
+        described on the Info page — never SMS text, payees, references or account numbers.
+      </dd>
+    </div>
+    <div>
+      <dt>When</dt>
+      <dd>When you open LifeOS and while it is open. LifeOS does not read messages while it is closed.</dd>
+    </div>
+    <div>
+      <dt>Your control</dt>
+      <dd>
+        Turn it off, or delete every imported transaction, any time in Settings → SMS Transaction Import.
+        Without SMS access everything else in LifeOS works as usual.
+      </dd>
+    </div>
+  </dl>
+
+  <fieldset class="period">
+    <legend>Import transactions from</legend>
+    @for (o of options; track o.value) {
+      <label class="period-option" [class.selected]="months() === o.value">
+        <input type="radio" name="sms-disclosure-period" [value]="o.value" [checked]="months() === o.value" (change)="months.set(o.value)" />
+        {{ o.label }}
+      </label>
+    }
+  </fieldset>
+
+  <div class="actions">
+    <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="agreed.emit(months())">Agree &amp; continue</button>
+    @if (allowDecline()) {
+      <button type="button" class="btn btn-ghost" [disabled]="busy()" (click)="declined.emit()">Not now</button>
+    }
+  </div>
+  <p class="caption">Next, Android will ask you to allow LifeOS to access SMS. You can say no.</p>
+</section>

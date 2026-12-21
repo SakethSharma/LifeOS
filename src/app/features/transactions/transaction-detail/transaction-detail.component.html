@@ -1,0 +1,96 @@
+<div class="detail-page">
+  <button type="button" class="back-link" (click)="back()">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg>
+    Back
+  </button>
+
+  @if (receipt(); as r) {
+    <article class="receipt" aria-labelledby="receipt-amount">
+      <header class="receipt-head">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18" /><path d="M7 16l4-6 4 3 5-8" /></svg>
+          </span>
+          LifeOS
+        </div>
+        <span class="receipt-kind">{{ r.typeLabel }}</span>
+      </header>
+
+      <div class="receipt-hero">
+        <div id="receipt-amount" class="receipt-amount" [class.is-income]="r.isIncome">{{ r.amountText }}</div>
+        <h1 class="receipt-desc">{{ r.description }}</h1>
+        <div class="receipt-date">{{ r.dateTime }}</div>
+      </div>
+
+      <div class="perforation" aria-hidden="true"></div>
+
+      <dl class="receipt-rows">
+        @for (row of r.rows; track row.label) {
+          <div class="receipt-row">
+            <dt>{{ row.label }}</dt>
+            <dd>
+              @if (row.label === "Trip" && trip(); as t) {
+                <a [routerLink]="['/trips', t.id]">{{ row.value }}</a>
+              } @else {
+                {{ row.value }}
+              }
+            </dd>
+          </div>
+        }
+      </dl>
+
+      @for (note of r.notes; track note.label) {
+        <section class="receipt-note" [class.is-special]="note.label === 'Special notes'">
+          <h2>{{ note.label }}</h2>
+          <p>{{ note.value }}</p>
+        </section>
+      }
+
+      <footer class="receipt-foot">Reference {{ r.reference }}</footer>
+    </article>
+
+    @if (shareMessage(); as m) {
+      <div class="notice" [class.notice-error]="m.kind === 'error'" role="status">
+        {{ m.text }}
+        @if (m.kind === "ok" && canNativeShare()) {
+          <button type="button" class="btn btn-sm btn-secondary" (click)="shareNative()">Share…</button>
+        }
+      </div>
+    }
+
+    <div class="receipt-actions">
+      <button type="button" class="btn btn-secondary" (click)="shareReceipt()" [disabled]="sharing()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" y1="13.51" x2="15.42" y2="17.49" /><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" /></svg>
+        {{ sharing() ? "Creating…" : "Share" }}
+      </button>
+      <button type="button" class="btn btn-secondary" (click)="editing.set(true)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+        Edit
+      </button>
+      <button type="button" class="btn btn-danger" (click)="confirmingDelete.set(true)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+        Delete
+      </button>
+    </div>
+
+    @if (editing()) {
+      <app-transaction-form-dialog [transaction]="transaction()" (saved)="onSaved()" (closed)="editing.set(false)" />
+    }
+
+    <app-confirm-dialog
+      [open]="confirmingDelete()"
+      title="Delete Transaction"
+      message="Delete this transaction? Totals, analytics and any trip it belongs to will be updated. This can't be undone."
+      confirmText="Delete"
+      [danger]="true"
+      (confirmed)="delete()"
+      (cancelled)="confirmingDelete.set(false)"
+    />
+  } @else {
+    <div class="card">
+      <app-empty-state title="Transaction not found" message="It may have been deleted." icon="search">
+        <div action><a class="btn" routerLink="/transactions">All transactions</a></div>
+      </app-empty-state>
+    </div>
+  }
+</div>
