@@ -2,6 +2,7 @@ import Dexie, { Table } from 'dexie';
 import { Transaction } from '../models/transaction.model';
 import { AppSettings } from '../models/settings.model';
 import type { AiCacheEntry, Trip, TripBalanceEntry } from '../models/trip.model';
+import type { CreditCard } from '../models/credit-card.model';
 import type { SmsImportState, SmsMessageRecord } from '../../features/sms-import/models/sms-import.model';
 import { migrateTransactionToV3 } from './transaction-migration';
 
@@ -17,6 +18,8 @@ export class LifeOSDatabase extends Dexie {
   tripLedger!: Table<TripBalanceEntry, string>;
   /** Saved AI results, keyed by what they describe (e.g. "monthly:2026-12"). */
   aiCache!: Table<AiCacheEntry, string>;
+  /** Registered credit cards (name and limit only; balances are derived from transactions). */
+  creditCards!: Table<CreditCard, string>;
 
   constructor() {
     super('LifeOSDB');
@@ -52,6 +55,19 @@ export class LifeOSDatabase extends Dexie {
             migrateTransactionToV3(t);
           }),
       );
+    // v4 (additive, no data rewritten): the credit card registry, and a
+    // transactions index on the card a card entry belongs to. Card entries
+    // saved by v3 (card name, no card id) are left exactly as they are.
+    this.version(4).stores({
+      transactions: 'id, type, category, date, isDemo, createdAt, importKey, tripId, sortKey, [amount+sortKey], cardId',
+      settings: 'id',
+      smsImportState: 'id',
+      smsMessages: 'messageKey, status, smsDate',
+      trips: 'id, status, startDate, updatedAt',
+      tripLedger: 'id, tripId, date',
+      aiCache: 'id, kind',
+      creditCards: 'id',
+    });
   }
 }
 

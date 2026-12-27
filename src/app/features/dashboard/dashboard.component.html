@@ -11,6 +11,7 @@
     </button>
   }
 
+  <a class="btn btn-secondary btn-sm" routerLink="/reports">Financial Reports</a>
   <button class="btn btn-sm" (click)="addTransaction()">Add Transaction</button>
 </app-page-header>
 
@@ -72,6 +73,9 @@
     <div class="card stat-card">
       <div class="stat-label">Total Expenses</div>
       <div class="stat-value text-expense">{{ summary().totalExpenses | currencyFormat: symbol() }}</div>
+      @if (hasCardFinance()) {
+        <div class="stat-sub">Bank, UPI and cash · card purchases are under Credit Card Finance</div>
+      }
     </div>
 
     <div class="card stat-card">
@@ -79,6 +83,9 @@
       <div class="stat-value" [class.text-success]="summary().netBalance >= 0" [class.text-error]="summary().netBalance < 0">
         {{ summary().netBalance | currencyFormat: symbol() }}
       </div>
+      @if (hasCardFinance()) {
+        <div class="stat-sub">Bank, UPI and cash{{ summary().cardBillPayments > 0 ? " · after card bills paid " + money(summary().cardBillPayments) : "" }}</div>
+      }
     </div>
 
     <div class="card stat-card">
@@ -100,7 +107,7 @@
           }
         </div>
       </div>
-      <p class="card-sub">Last {{ trendMonths() }} months, oldest to newest</p>
+      <p class="card-sub">Last {{ trendMonths() }} months, oldest to newest{{ hasCardFinance() ? " · bank, UPI and cash only" : "" }}</p>
 
       @if (hasMonthlyData()) {
         <app-chart type="bar" [labels]="monthlyLabels()" [series]="monthlySeries()" [height]="280" [colors]="['#10b981', '#ef4444']" />
@@ -113,7 +120,7 @@
       <div class="card-header">
         <div class="card-title">Spending Trend</div>
       </div>
-      <p class="card-sub">Monthly expenses, last {{ trendMonths() }} months</p>
+      <p class="card-sub">Monthly expenses, last {{ trendMonths() }} months{{ hasCardFinance() ? " · card purchases not included" : "" }}</p>
 
       @if (hasMonthlyData()) {
         <app-chart type="line" [labels]="monthlyLabels()" [series]="trendSeries()" [height]="280" [colors]="['#ef4444']" [smooth]="true" [areaStyle]="true" />
@@ -161,7 +168,7 @@
         {{ showAllCategories() ? "Show Less" : "Show All Categories (" + categoryRows().length + ")" }}
       </button>
     }
-    <p class="cat-note">Percentages are each category's share of total expenses in the selected period.</p>
+    <p class="cat-note">Percentages are each category's share of total expenses in the selected period.{{ hasCardFinance() ? " Credit card purchases are analysed separately below." : "" }}</p>
   </section>
 
   <!-- Recent transactions -->
@@ -192,12 +199,125 @@
   </section>
 }
 
+<!-- Credit card finance: a separate set of books from the ordinary figures above -->
+@if (hasCardFinance()) {
+  <section class="card mb-4 cc-section" aria-labelledby="cc-dash-title">
+    <div class="card-header">
+      <h2 id="cc-dash-title" class="card-title">Credit Card Finance</h2>
+      <a class="btn btn-ghost btn-sm" routerLink="/settings" fragment="credit-cards">Manage Cards</a>
+    </div>
+    <p class="card-sub">
+      Separate from the income, expenses and balance above. Worked out from the card transactions recorded in LifeOS, not live data from your bank.
+    </p>
+
+    <dl class="cc-stats">
+      <div class="cc-stat">
+        <dt>Card purchases</dt>
+        <dd class="text-expense">{{ cardPeriod().purchases | currencyFormat: symbol() }}</dd>
+        <span class="stat-sub">{{ cardPeriod().purchaseCount }} in {{ selectedPreset() === "all" ? "all time" : "this period" }}</span>
+      </div>
+      <div class="cc-stat">
+        <dt>Bill repayments</dt>
+        <dd>{{ cardPeriod().repayments | currencyFormat: symbol() }}</dd>
+        <span class="stat-sub">From bank, UPI or cash · not spending</span>
+      </div>
+      <div class="cc-stat">
+        <dt>Refunds to cards</dt>
+        <dd>{{ cardPeriod().refunds | currencyFormat: symbol() }}</dd>
+      </div>
+      <div class="cc-stat">
+        <dt>Outstanding now</dt>
+        <dd class="text-expense">{{ cardOutstanding() | currencyFormat: symbol() }}</dd>
+        @if (cardTotals().limit > 0) {
+          <span class="stat-sub">{{ cardTotals().available | currencyFormat: symbol() }} available · {{ cardTotals().utilizationPct ?? 0 }}% used</span>
+        }
+      </div>
+    </dl>
+
+    <h3 class="cc-heading">Cards</h3>
+    <ul class="cc-cards" role="list">
+      @for (c of cardAccounts(); track c.key) {
+        <li class="cc-card">
+          <div class="cc-card-head">
+            <span class="cc-card-name">{{ c.name }}{{ c.archived ? " (archived)" : c.card ? "" : " (not linked)" }}</span>
+            <span class="cc-card-out">{{ c.outstanding | currencyFormat: symbol() }} <span class="cc-muted">outstanding</span></span>
+          </div>
+          @if (c.creditLimit !== null) {
+            <div class="cc-meter" aria-hidden="true">
+              <div class="cc-meter-fill" [class.is-over]="c.overLimit > 0" [style.width.%]="c.utilizationPct !== null && c.utilizationPct < 100 ? c.utilizationPct : 100"></div>
+            </div>
+            <div class="cc-card-meta">
+              {{ c.utilizationPct ?? 0 }}% of {{ c.creditLimit | currencyFormat: symbol() }} used · {{ c.availableCredit ?? 0 | currencyFormat: symbol() }} available
+              @if (c.overLimit > 0) { · <strong class="text-expense">over limit by {{ c.overLimit | currencyFormat: symbol() }}</strong> }
+            </div>
+          }
+          <div class="cc-card-meta">
+            Purchases {{ c.purchases | currencyFormat: symbol() }} · Repayments {{ c.repayments | currencyFormat: symbol() }} · Refunds {{ c.refunds | currencyFormat: symbol() }}
+            @if (c.creditBalance > 0) { · credit balance {{ c.creditBalance | currencyFormat: symbol() }} }
+          </div>
+        </li>
+      }
+    </ul>
+
+    <h3 class="cc-heading">Monthly card spending</h3>
+    <p class="card-sub cc-sub">Card purchases per month, last {{ trendMonths() }} months</p>
+    @if (hasCardMonthly()) {
+      <app-chart type="bar" [labels]="monthlyLabels()" [series]="cardMonthlySeries()" [height]="220" [colors]="[cardColor()]" [showLegend]="false" />
+    } @else {
+      <p class="card-sub cc-sub">No card purchases in the last {{ trendMonths() }} months.</p>
+    }
+
+    <h3 class="cc-heading">Card spending by category</h3>
+    @if (cardCategoryRows().length) {
+      <ul class="cat-list" role="list">
+        @for (row of cardCategoryRows(); track row.category) {
+          <li class="cat-row">
+            <div class="cat-line">
+              <span class="cat-name"><span class="cat-swatch" [style.background]="row.color" aria-hidden="true"></span>{{ row.category }}</span>
+              <span class="cat-figures">
+                <span class="cat-amount">{{ row.amount | currencyFormat: symbol() }}</span>
+                <span class="cat-pct">{{ row.percentage.toFixed(1) }}%</span>
+              </span>
+            </div>
+            <div class="cat-track" aria-hidden="true">
+              <div class="cat-fill" [style.width.%]="cardBarWidth(row.amount)" [style.background]="row.color"></div>
+            </div>
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="card-sub cc-sub">No card purchases in this period.</p>
+    }
+
+    <h3 class="cc-heading">Payment history</h3>
+    @if (cardHistory().length) {
+      <ul class="tx-list" role="list">
+        @for (tx of cardHistory(); track tx.id) {
+          <li>
+            <button type="button" class="tx-row" (click)="openTransaction(tx)">
+              <span class="tx-info">
+                <span>
+                  <span class="tx-desc">{{ cardEntryLabels[tx.cardEntry!] }} · {{ cardName(tx) }}</span>
+                  <span class="tx-meta">{{ tx.date | dateFormat }}{{ tx.cardEntry === "bill_payment" && tx.paymentMethod ? " · from " + tx.paymentMethod : "" }}</span>
+                </span>
+              </span>
+              <span class="tx-amount">{{ tx.amount | currencyFormat: symbol() }}</span>
+            </button>
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="card-sub cc-sub">No card repayments or refunds in this period.</p>
+    }
+  </section>
+}
+
 <!-- Trips -->
 <section class="card trips-card" aria-label="Trips">
   <app-collapsible-section [(expanded)]="tripsOpen">
     <div collapsible-header class="trips-head">
       <h2 class="card-title">Trips</h2>
-      <span class="trips-count">{{ tripCount() }} {{ tripCount() === 1 ? "trip" : "trips" }}</span>
+      <span class="trips-count">{{ tripCount() }} {{ tripCount() === 1 ? "trip" : "trips" }}{{ tripCountsText() }}</span>
     </div>
 
     @if (trips().length === 0) {
@@ -215,7 +335,8 @@
                 </span>
               </span>
               <span class="trip-side">
-                <span class="status-badge" [class.is-active]="trip.status === 'active'">{{ trip.status === "active" ? "Active" : "Completed" }}</span>
+                @let phase = lifecycle(trip);
+                <span class="status-badge" [class.is-active]="phase === 'active'" [class.is-upcoming]="phase === 'upcoming'">{{ lifecycleLabels[phase] }}</span>
                 <span class="trip-spend">{{ tripSpend().get(trip.id) ?? 0 | currencyFormat: symbol() }}</span>
               </span>
             </a>

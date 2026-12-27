@@ -26,6 +26,7 @@
             }
           },
           "options": {
+            "allowedCommonJsDependencies": ["pdfmake/build/pdfmake", "pdfmake/build/vfs_fonts"],
             "assets": ["src/manifest.webmanifest"],
             "index": "src/index.html",
             "browser": "src/main.ts",

@@ -630,6 +630,13 @@ td {
   color: var(--primary);
 }
 
+/* Credit card entries: kept visibly apart from ordinary bank/cash records */
+.badge-card {
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+}
+
 .badge-notes {
   background: var(--surface-2);
   color: var(--text-secondary);

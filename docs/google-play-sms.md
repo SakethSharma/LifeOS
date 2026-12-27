@@ -1,5 +1,9 @@
 # LifeOS SMS Transaction Import: Google Play submission pack
 
+> **Postponed.** SMS import is not part of the active release; see
+> [sms-import-postponed.md](sms-import-postponed.md). This pack is kept for
+> when it returns.
+
 Status: **not submitted, not approved.** This is preparation for the Play
 Console Permissions Declaration. Until Google approves it, don't publish the
 `smsImport` flavor on Google Play. Publish the `standard` flavor, which has no
@@ -169,10 +173,19 @@ transaction details, and never uploads your messages."
 
 ## 8. Outside Google Play (sideloaded APK)
 
-- **Android 13 and later:** the SMS permission may be blocked for apps
-  installed from a downloaded APK until the user opens App info → ⋮ → "Allow
-  restricted settings". The in-app Troubleshooting section says this.
-- **Play Protect:** it may block or warn on installing sideloaded apps that
-  request SMS permissions. The `standard` flavor avoids this.
-- These behaviours come from Android and Google, not from policy text checked
-  here. Verify them on the target device.
+See [android-sms-install.md](android-sms-install.md). In short:
+
+- **Play Protect** blocks apps that declare `READ_SMS` when they are installed
+  from a browser, messaging app or file manager, in "select markets". Google
+  documents this at
+  https://developers.google.com/android/play-protect/warning-dev-guidance. It
+  applies to `LifeOS-SMS-*.apk` and not to the `standard` APK.
+- **For personal use:** install the APK from a computer with `adb`.
+- **For anyone else:** distribute through Google Play after this declaration
+  is approved.
+- **Appeals:** Google has an appeal form. Its decisions are final and Google
+  doesn't reply.
+- **Android 13 and later:** the SMS permission may be blocked for sideloaded
+  apps until the user opens App info → ⋮ → "Allow restricted settings". The
+  in-app Troubleshooting section says this. It hasn't been verified on a
+  device yet.

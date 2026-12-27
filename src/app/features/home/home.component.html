@@ -14,9 +14,6 @@
     </div>
   </header>
 
-  <!-- SMS import offer (SMS-enabled Android build only, until answered) -->
-  <app-sms-setup-prompt />
-
   <!-- Hero -->
   <section class="hero">
     <div class="hero-content">
@@ -84,8 +81,43 @@
         <div class="total-balance">
           <span class="total-label">Total Balance</span>
           <span class="total-value" [class.text-error]="totalBalance() < 0">{{ totalBalance() | currencyFormat: symbol() }}</span>
-          <span class="total-hint">All income minus all expenses</span>
+          <span class="total-hint">
+            @if (cardAccounts().length) {
+              Bank, UPI and cash: income minus expenses and card bills paid. Credit card purchases aren't taken from it.
+            } @else {
+              All income minus all expenses
+            }
+          </span>
         </div>
+
+        <!-- Credit card finance: what is owed on cards, kept apart from the balance -->
+        @if (cardAccounts().length) {
+          <div class="card-outstanding">
+            <div class="total-balance card-total">
+              <span class="total-label">Credit card outstanding</span>
+              <span class="total-value text-expense">{{ cardOutstanding() | currencyFormat: symbol() }}</span>
+              <span class="total-hint">
+                @if (summary().cardSpending > 0) { Card spending this month {{ summary().cardSpending | currencyFormat: symbol() }} · }
+                @if (cardTotals().limit > 0) { Available credit {{ cardTotals().available | currencyFormat: symbol() }} · }
+                From card transactions recorded in LifeOS. Not deducted from Total Balance.
+              </span>
+            </div>
+            <ul class="card-list" role="list">
+              @for (c of cardAccounts(); track c.key) {
+                <li>
+                  <span class="card-name">{{ c.name }}{{ c.card ? "" : " (not linked)" }}</span>
+                  <span class="card-amount">
+                    {{ c.outstanding | currencyFormat: symbol() }}
+                    @if (c.availableCredit !== null) {
+                      <span class="card-avail">· {{ c.availableCredit | currencyFormat: symbol() }} available</span>
+                    }
+                  </span>
+                </li>
+              }
+            </ul>
+            <a class="card-manage" routerLink="/settings" fragment="credit-cards">Manage cards</a>
+          </div>
+        }
 
         <!-- Monthly spending analysis (collapsed by default) -->
         <div class="analysis">

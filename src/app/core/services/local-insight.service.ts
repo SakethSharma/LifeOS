@@ -11,6 +11,7 @@ import { DateRange } from '../models/analytics.model';
 import {
   filterByDateRange,
   calculateSummary,
+  filterOrdinaryExpenses,
   aggregateByCategory,
   aggregateMonthly,
 } from '../utilities/analytics.util';
@@ -88,7 +89,7 @@ export class LocalInsightService implements AnalyticsInsightService {
   }
 
   private biggestSpending(transactions: Transaction[]): InsightBlock {
-    const expenses = transactions.filter((t) => t.type === 'expense');
+    const expenses = filterOrdinaryExpenses(transactions);
     const categories = aggregateByCategory(expenses);
 
     return {
@@ -158,7 +159,7 @@ export class LocalInsightService implements AnalyticsInsightService {
   }
 
   private patterns(transactions: Transaction[], range: DateRange): InsightBlock[] {
-    const expenses = transactions.filter((t) => t.type === 'expense');
+    const expenses = filterOrdinaryExpenses(transactions);
     const categories = aggregateByCategory(expenses);
     const monthly = aggregateMonthly(this.transactions, 6);
 
@@ -185,7 +186,7 @@ export class LocalInsightService implements AnalyticsInsightService {
 
   private summarize(transactions: Transaction[], range: DateRange): InsightBlock[] {
     const summary = calculateSummary(transactions);
-    const expenses = transactions.filter((t) => t.type === 'expense');
+    const expenses = filterOrdinaryExpenses(transactions);
     const categories = aggregateByCategory(expenses);
 
     const blocks: InsightBlock[] = [];

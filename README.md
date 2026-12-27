@@ -1,6 +1,60 @@
 # LifeOS
 LifeOS – Your all-in-one personal life management app to track finances, health, habits, tasks, and insights in one place.
 
+## Money: ordinary finance and credit card finance
+
+Every figure is worked out from your transactions. The rules live in one place,
+`src/app/core/utilities/credit-card.util.ts`, and `calculateSummary` in
+`src/app/core/utilities/analytics.util.ts` uses them. LifeOS keeps two separate
+sets of figures:
+
+| Transaction | Ordinary income / expenses | Total Balance (bank, UPI, cash) | Card outstanding |
+|---|---|---|---|
+| Ordinary income | + income | + amount | – |
+| Ordinary expense | + expense | − amount | – |
+| Card purchase (Credit Card → Making a Credit Card Purchase) | – (card spending) | – | + amount on that card |
+| Card bill payment (Credit Card → Paying Credit Card Bill, paid from bank, UPI or cash) | – (never spending) | − amount | − amount on that card |
+| Card refund (Credit Card → Refund credited to the card) | – (not income) | – | − amount on that card |
+
+### Cards
+
+- **Registering cards:** in Settings → Credit Cards, enter a name and a credit
+  limit only. LifeOS never asks what you owe.
+- **Outstanding** = purchases − repayments − refunds recorded in LifeOS. It
+  never shows below 0; anything paid beyond that shows as a credit balance.
+- **Available credit** = limit − outstanding, between 0 and the limit.
+  Utilization = outstanding ÷ limit. Over-limit spending is reported as such.
+- **Payments above the outstanding:** the form asks before saving one.
+- **Deleting a card that has transactions:** it is archived instead, so its
+  history and figures stay. It can be restored.
+- **Where the figures show:**
+  - Home shows the bank/cash figures and card outstanding side by side.
+  - The Dashboard keeps ordinary charts and categories apart from its
+    Credit Card Finance section.
+  - Trips count card purchases as trip spending without touching the trip's
+    cash or online balance.
+
+### Older records
+
+- **Before any card tracking:** a Credit Card expense with no card details
+  stays an ordinary expense. LifeOS never reinterprets it.
+- **From the previous version (card name, no registered card):** listed as
+  "not linked" in Settings until you link it to a card yourself.
+
+## Trips: Active, Upcoming, Completed
+
+A trip's status comes from its dates on this device's local calendar
+(`tripLifecycle` in `src/app/core/utilities/trip.util.ts`):
+
+- **Completed**: its end date is before today, or you ended it with End Trip.
+- **Upcoming**: it starts after today.
+- **Active**: everything else. That includes trips with no end date, and trips
+  ending today until the day is over.
+
+Nothing is stored or archived: completed trips stay editable and count in
+analytics. Reopen Trip makes a completed trip active again by clearing its end
+date.
+
 ## AI setup (bring your own key)
 
 AI Insights and the salary document reader use the user's own API keys for the
@@ -157,14 +211,25 @@ How the app learns the address (first match wins):
    the same name.
 3. Neither: AI shows "AI isn't set up in this app yet" with a button to enter it.
 
-Build the Android app (web build with the address → `cap sync` → APKs):
+Build the Android app (web build with the address → `cap sync` → APK):
 
 ```
 npm run build:android                  # web build + sync only
 npm run build:android -- --apk=standard
-npm run build:android -- --apk=sms     # flavor with SMS Transaction Import
-npm run build:android -- --apk=all
 ```
+
+APK: `android/app/build/outputs/apk/standard/debug/LifeOS-standard-debug.apk`.
+It requests no SMS permission. The script prints the file's SHA-256. The GitHub
+workflow checks the merged manifest for SMS permissions, then uploads the APK as
+`LifeOS-standard-debug-apk`. With signing secrets set, it also uploads a release
+APK signed with your own key (`LifeOS-standard-release-apk`, see
+[docs/android-sms-install.md](docs/android-sms-install.md) → Signing).
+
+**SMS import is postponed** because Play Protect blocks sideloaded apps that
+request `READ_SMS`, and Google Play needs an approved declaration first. The
+active release has no SMS screens and no SMS permission. The finished feature
+is kept for a later release; see
+[docs/sms-import-postponed.md](docs/sms-import-postponed.md).
 
 Don't use plain `npm run build` + `npx cap sync` for the APK: that build has
 no AI address compiled in (it then has to be entered on the phone).
@@ -215,11 +280,19 @@ site, and enter the new code on the phone.
 
 Setting up the API-only site (once):
 
-1. Netlify → Add new project → Import from Git → this repository. Name it,
-   e.g. `lifeos-ssv-api` → `https://lifeos-ssv-api.netlify.app`.
+1. Netlify → Add new project → Import from Git → this repository, branch
+   `main`. Name it, for example `lifeos-ssv-api`, which gives
+   `https://lifeos-ssv-api.netlify.app`. Leave the build settings empty:
+   `netlify.toml` already sets the build command
+   (`node scripts/netlify-build.mjs`), the publish folder
+   (`dist/demo/browser`) and the functions folder. On this site the build
+   publishes only a placeholder page.
 2. Site configuration → Environment variables:
    `LIFEOS_SITE_ROLE=api`, `AI_CREDENTIAL_SECRET=<a new random secret>`
-   (not the website's), `AI_ACCESS_CODE_SHA256=<hash from the command above>`.
+   (not the website's; generate it with
+   `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`),
+   `AI_ACCESS_CODE_SHA256=<hash from the command above>`. Mark the secret
+   and the hash as secret values in Netlify.
 3. Do **not** enable password protection on this site (the app can't log in;
    the access code protects it). Deploy.
 4. Check it: `curl https://lifeos-ssv-api.netlify.app/api/ai/health` should
@@ -232,7 +305,11 @@ Setting up the API-only site (once):
    Check connection → connect your provider key. Keys saved on the website
    don't carry over (different secret), so connect the key once in the app.
 
-### SMS Transaction Import (Android, `smsImport` flavor)
+### SMS Transaction Import (Android, `smsImport` flavor) — postponed
+
+**Not in the active release.** It is switched off and not built; see
+[docs/sms-import-postponed.md](docs/sms-import-postponed.md) for what is kept
+and how to bring it back. The description below is how it works when restored.
 
 Imports bank, UPI and card transactions from SMS, on the phone only. Only the
 `smsImport` build flavor contains the native plugin and declares `READ_SMS`;
@@ -262,9 +339,12 @@ the default `standard` flavor, the website and iOS have no SMS code path.
 - **User control**: on/off, Sync now, Review, delete all SMS-imported
   transactions (which also turns import off), reset scan history.
 - **Distribution**: see [docs/google-play-sms.md](docs/google-play-sms.md).
-  Google Play requires an approved Permissions Declaration. When sideloaded,
-  Android 13+ may block the permission until "Allow restricted settings" is
-  enabled for LifeOS, and Play Protect may block the install.
+  Google Play requires an approved Permissions Declaration. Play Protect
+  blocks the SMS APK when it is installed from a browser, messaging app or file
+  manager. Install it with adb instead
+  ([docs/android-sms-install.md](docs/android-sms-install.md)). Android 13+
+  may also hold back the permission until "Allow restricted settings" is
+  enabled for LifeOS.
 
 ### Tests
 

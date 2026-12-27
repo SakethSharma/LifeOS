@@ -266,7 +266,7 @@ function diagnosisCopy(code: DiagnosisCode, host: string | null, providerCode?: 
     case 'NO_BACKEND_URL':
       return {
         title: 'No AI service address',
-        message: 'Enter the address of your LifeOS AI service (the API-only Netlify site, e.g. lifeos-api.netlify.app) below.',
+        message: 'Enter the address of your LifeOS AI service (the API-only Netlify site, e.g. your-api-site.netlify.app) below.',
       };
     case 'OFFLINE':
       return { title: "You're offline", message: 'Connect to the internet and check again.' };

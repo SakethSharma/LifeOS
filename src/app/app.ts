@@ -4,8 +4,8 @@ import { SettingsService } from './core/services/settings.service';
 import { ThemeService } from './core/services/theme.service';
 import { TransactionService } from './core/services/transaction.service';
 import { TripService } from './core/services/trip.service';
+import { CreditCardService } from './core/services/credit-card.service';
 import { BackButtonService } from './core/services/back-button.service';
-import { SmsImportService } from './features/sms-import/services/sms-import.service';
 import { openDatabase } from './core/repositories/database';
 
 @Component({
@@ -32,8 +32,8 @@ export class App implements OnInit {
   private themeService = inject(ThemeService);
   private transactionService = inject(TransactionService);
   private tripService = inject(TripService);
+  private creditCardService = inject(CreditCardService);
   private backButton = inject(BackButtonService);
-  private smsImport = inject(SmsImportService);
 
   ready = signal(false);
   dbError = signal<string | null>(null);
@@ -52,20 +52,13 @@ export class App implements OnInit {
 
     try {
       await this.settings.load();
-      await Promise.all([this.transactionService.loadAll(), this.tripService.loadAll()]);
+      await Promise.all([this.transactionService.loadAll(), this.tripService.loadAll(), this.creditCardService.loadAll()]);
     } finally {
       this.ready.set(true);
     }
 
-    // SMS import (Android app only, if the user turned it on): checks new messages
-    // in the background after the app is shown. Never blocks startup.
-    void this.smsImport
-      .init()
-      .then(() => this.smsImport.scanOnAppOpen())
-      .catch((err: unknown) => {
-        // SMS import is optional: the rest of the app keeps working. No message content here.
-        console.warn('[lifeos-sms] startup failed', err instanceof Error ? err.name : 'unknown');
-      });
+    // SMS import is postponed (Play Protect / Google Play SMS restrictions):
+    // nothing reads SMS in this release. See docs/sms-import-postponed.md.
   }
 
   reload(): void {

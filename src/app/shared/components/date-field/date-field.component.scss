@@ -46,3 +46,7 @@
   height: 100%;
   cursor: pointer;
 }
+
+.date-field.out-of-range {
+  border-color: var(--error);
+}

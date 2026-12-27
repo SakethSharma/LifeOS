@@ -1,4 +1,4 @@
-<div class="form-control date-field" (click)="openPicker()">
+<div class="form-control date-field" [class.out-of-range]="outOfRange()" (click)="openPicker()">
   <span class="date-text" [class.placeholder]="!display()">
     {{ display() || "Select date" }}
   </span>
@@ -26,6 +26,9 @@
     class="date-native"
     type="date"
     [value]="value()"
+    [attr.min]="min() || null"
+    [attr.max]="max() || null"
+    [attr.aria-invalid]="outOfRange() || null"
     [attr.aria-label]="ariaLabel()"
     (change)="onChange($event)"
   />

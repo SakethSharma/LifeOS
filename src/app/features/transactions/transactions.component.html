@@ -109,6 +109,9 @@
                 @if (needsNotes(tx)) {
                   <span class="badge badge-notes">Needs note</span>
                 }
+                @if (cardBadge(tx); as badge) {
+                  <span class="badge badge-card">{{ badge }}</span>
+                }
               </span>
               <span class="tx-meta">
                 {{ tx.category }}

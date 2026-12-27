@@ -2,8 +2,8 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import type { NewTrip, Trip, TripAccount, TripAiSummary, TripBalanceEntry } from '../models/trip.model';
 import { TripRepository } from '../repositories/trip.repository';
 import { TransactionService } from './transaction.service';
-import { computeTripFinancials, sortTripsForDisplay, validateTransfer } from '../utilities/trip.util';
-import type { TripFinancials } from '../utilities/trip.util';
+import { computeTripFinancials, sortTripsForDisplay, tripLifecycle, validateTransfer } from '../utilities/trip.util';
+import type { TripFinancials, TripLifecycle } from '../utilities/trip.util';
 import { currentTimeString, toDateString } from '../utilities/format.util';
 import { cleanDenominations } from '../utilities/denomination.util';
 import type { DenominationCount } from '../models/transaction.model';
@@ -23,15 +23,47 @@ export class TripService {
   private _loaded = signal(false);
   private _error = signal<string | null>(null);
 
-  readonly trips = computed(() => sortTripsForDisplay(this._trips()));
+  /**
+   * Today's local date ("YYYY-MM-DD"). Trip status is worked out from it, so
+   * it is refreshed when the day changes while the app stays open.
+   */
+  readonly today = signal(toDateString(new Date()));
+
+  readonly trips = computed(() => sortTripsForDisplay(this._trips(), this.today()));
   readonly ledger = this._ledger.asReadonly();
   readonly loaded = this._loaded.asReadonly();
   readonly error = this._error.asReadonly();
-  readonly activeTrips = computed(() => this.trips().filter((t) => t.status === 'active'));
+  /**
+   * Trips new transactions may be tagged with automatically: every trip not
+   * ended with "End Trip". Whether the transaction's date falls inside the
+   * trip is checked separately (resolveAutoTrip), so a backdated expense can
+   * still land in a trip that has since finished by date, as before.
+   */
+  readonly taggableTrips = computed(() => this.trips().filter((t) => t.status === 'active'));
+  /** Upcoming / active / completed for every trip, from its dates and today. */
+  readonly lifecycles = computed<ReadonlyMap<string, TripLifecycle>>(
+    () => new Map(this._trips().map((t) => [t.id, tripLifecycle(t, this.today())])),
+  );
   readonly byId = computed(() => new Map(this._trips().map((t) => [t.id, t])));
   readonly titles = computed<ReadonlyMap<string, string>>(
     () => new Map(this._trips().map((t) => [t.id, t.title])),
   );
+
+  constructor() {
+    // A trip ending today turns completed at midnight: notice the new day.
+    if (typeof window !== 'undefined') {
+      const refresh = () => {
+        const day = toDateString(new Date());
+        if (day !== this.today()) this.today.set(day);
+      };
+      window.setInterval(refresh, 60_000);
+      document.addEventListener('visibilitychange', refresh);
+    }
+  }
+
+  lifecycle(trip: Trip): TripLifecycle {
+    return this.lifecycles().get(trip.id) ?? tripLifecycle(trip, this.today());
+  }
 
   async loadAll(): Promise<void> {
     this._error.set(null);

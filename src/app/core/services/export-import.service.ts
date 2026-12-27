@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { TransactionService } from './transaction.service';
 import { SettingsService } from './settings.service';
 import { TripService } from './trip.service';
+import { CreditCardService } from './credit-card.service';
 import { db } from '../repositories/database';
 import { MAX_BACKUP_BYTES, buildBackup, parseBackup, transactionsCsv } from '../utilities/backup.util';
 
@@ -9,6 +10,7 @@ export interface ImportSummary {
   transactions: number;
   trips: number;
   tripLedger: number;
+  creditCards: number;
 }
 
 /** Backup (JSON), CSV export, restore and delete-everything for the Settings page. */
@@ -17,6 +19,7 @@ export class ExportImportService {
   private transactionService = inject(TransactionService);
   private tripService = inject(TripService);
   private settingsService = inject(SettingsService);
+  private creditCardService = inject(CreditCardService);
 
   backupJson(): string {
     const settings = this.settingsService.current;
@@ -26,6 +29,8 @@ export class ExportImportService {
         this.tripService.trips(),
         this.tripService.ledger(),
         settings ? { ...settings } : null,
+        new Date(),
+        this.creditCardService.cards(),
       ),
       null,
       2,
@@ -33,7 +38,7 @@ export class ExportImportService {
   }
 
   csv(): string {
-    return transactionsCsv(this.transactionService.transactions(), this.tripService.titles());
+    return transactionsCsv(this.transactionService.transactions(), this.tripService.titles(), this.creditCardService.byId());
   }
 
   /**
@@ -47,18 +52,21 @@ export class ExportImportService {
     const result = parseBackup(await file.text());
     if (!result.ok) throw new Error(result.error);
 
-    const { transactions, trips, tripLedger } = result.data;
+    const { transactions, trips, tripLedger, creditCards } = result.data;
+    // Cards first, so restored card transactions find their card.
+    await this.creditCardService.bulkPut(creditCards);
     await this.transactionService.bulkPut(transactions);
     if (trips.length || tripLedger.length) {
       await this.tripService.bulkPut(trips, tripLedger);
     }
-    return { transactions: transactions.length, trips: trips.length, tripLedger: tripLedger.length };
+    return { transactions: transactions.length, trips: trips.length, tripLedger: tripLedger.length, creditCards: creditCards.length };
   }
 
-  /** Deletes all transactions, trips, trip balance history and saved AI analyses. Settings stay. */
+  /** Deletes all transactions, trips, trip balance history, credit cards and saved AI analyses. Settings stay. */
   async deleteAllData(): Promise<void> {
     await this.transactionService.deleteAll();
     await this.tripService.deleteAll();
+    await this.creditCardService.deleteAll();
     await db.aiCache.clear();
     // SMS import: scan history, review items and consent/on-off state (import is off afterwards).
     await db.transaction('rw', db.smsMessages, db.smsImportState, async () => {

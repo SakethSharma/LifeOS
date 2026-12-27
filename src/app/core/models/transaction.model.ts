@@ -30,6 +30,20 @@ export interface Transaction {
   /** Optional notes/coins used for a cash payment. Never required. */
   cashDenominations?: DenominationCount[];
   /**
+   * Credit card accounting (see credit-card.util.ts). Absent on records saved
+   * before it existed: those keep their original meaning (every expense is
+   * spending and is taken from the balance).
+   */
+  cardEntry?: CardEntry;
+  /** The registered card (Settings → Credit Cards) this entry belongs to. */
+  cardId?: string;
+  /**
+   * The card's name when the entry was saved (kept in step when the card is
+   * renamed). Entries saved before cards were registered have only this:
+   * they stay "unassigned" until the user links them to a registered card.
+   */
+  cardName?: string;
+  /**
    * The category this record had before the v3 category update, when it was
    * renamed or merged (e.g. "Bills" → "Others"). Kept so nothing is lost.
    */
@@ -54,6 +68,20 @@ export interface Transaction {
 }
 
 export type TransactionSource = 'sms';
+
+/**
+ * - purchase (an expense): charged to a credit card. Credit card spending,
+ *   owed on the card; not taken from the bank/cash balance and not an
+ *   ordinary expense.
+ * - bill_payment (an expense): paid from the bank, UPI or cash to a card.
+ *   Lowers the bank/cash balance and the card's outstanding; never spending
+ *   (the purchases it pays for were already counted).
+ * - refund (an income): credited back to a card. Lowers the card's
+ *   outstanding; not added to the bank/cash balance and not ordinary income.
+ */
+export type CardEntry = 'purchase' | 'bill_payment' | 'refund';
+
+export const CARD_ENTRIES: readonly CardEntry[] = ['purchase', 'bill_payment', 'refund'];
 
 /**
  * Notes value given to imported transactions: the user still has to add a
@@ -99,6 +127,9 @@ export interface NewTransaction {
   tripDescription?: string;
   tripMemory?: string;
   cashDenominations?: DenominationCount[];
+  cardEntry?: CardEntry;
+  cardId?: string;
+  cardName?: string;
   source?: TransactionSource;
   importKey?: string;
   importDetails?: ImportDetails;

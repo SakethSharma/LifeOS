@@ -1,0 +1,136 @@
+@if (status(); as s) {
+  <div class="notice" [class.notice-error]="s.tone === 'error'" role="status">{{ s.text }}</div>
+}
+
+@if (activeCards().length > 1) {
+  <dl class="cc-totals" aria-label="All active cards">
+    <div><dt>Total limit</dt><dd>{{ totals().limit | currencyFormat: symbol() }}</dd></div>
+    <div><dt>Outstanding</dt><dd class="text-expense">{{ totals().outstanding | currencyFormat: symbol() }}</dd></div>
+    <div><dt>Available</dt><dd>{{ totals().available | currencyFormat: symbol() }}</dd></div>
+    <div><dt>Utilization</dt><dd>{{ totals().utilizationPct ?? 0 }}%</dd></div>
+  </dl>
+}
+
+<ul class="cc-list" role="list">
+  @for (a of cards(); track a.key) {
+    <li class="cc-item" [class.is-archived]="a.archived">
+      @if (editing() === a.key) {
+        <ng-container *ngTemplateOutlet="cardForm" />
+      } @else {
+        <div class="cc-head">
+          <h3 class="cc-name">{{ a.name }}@if (a.archived) { <span class="cc-badge">Archived</span> }</h3>
+          <span class="cc-limit">Limit {{ a.creditLimit ?? 0 | currencyFormat: symbol() }}</span>
+        </div>
+
+        <div class="cc-meter" role="meter" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="a.utilizationPct ?? 0" [attr.aria-label]="'Utilization of ' + a.name">
+          <div class="cc-meter-fill" [class.is-over]="a.overLimit > 0" [style.width.%]="meterWidth(a)"></div>
+        </div>
+
+        <dl class="cc-figures">
+          <div><dt>Outstanding</dt><dd class="text-expense">{{ a.outstanding | currencyFormat: symbol() }}</dd></div>
+          <div><dt>Available credit</dt><dd>{{ a.availableCredit ?? 0 | currencyFormat: symbol() }}</dd></div>
+          <div><dt>Utilization</dt><dd>{{ a.utilizationPct ?? 0 }}%</dd></div>
+        </dl>
+
+        <p class="cc-activity">
+          Purchases {{ a.purchases | currencyFormat: symbol() }} ({{ a.purchaseCount }}) · Repayments {{ a.repayments | currencyFormat: symbol() }} ({{ a.repaymentCount }}) · Refunds {{ a.refunds | currencyFormat: symbol() }} ({{ a.refundCount }})
+        </p>
+
+        @if (a.overLimit > 0) {
+          <p class="cc-warn" role="note">⚠ Over the limit by {{ a.overLimit | currencyFormat: symbol() }}. Available credit shows as {{ 0 | currencyFormat: symbol() }}.</p>
+        }
+        @if (a.creditBalance > 0) {
+          <p class="cc-note" role="note">Repayments and refunds are {{ a.creditBalance | currencyFormat: symbol() }} more than the purchases recorded here (dues from before you started recording, or a credit balance). Outstanding shows as {{ 0 | currencyFormat: symbol() }}.</p>
+        }
+
+        <div class="cc-actions">
+          @if (a.archived) {
+            <button type="button" class="btn btn-secondary btn-sm" [disabled]="busy()" (click)="restore(a)">Restore</button>
+          } @else {
+            <button type="button" class="btn btn-secondary btn-sm" [disabled]="busy() || editing() !== null" (click)="startEdit(a)">Edit</button>
+            <button type="button" class="btn btn-ghost btn-sm cc-delete" [disabled]="busy() || editing() !== null" (click)="askRemove(a)">Delete</button>
+          }
+        </div>
+      }
+    </li>
+  } @empty {
+    @if (editing() !== "new") {
+      <li class="cc-empty">No cards yet. Add a card to record credit card purchases, bill payments and refunds.</li>
+    }
+  }
+
+  @if (editing() === "new") {
+    <li class="cc-item">
+      <ng-container *ngTemplateOutlet="cardForm" />
+    </li>
+  }
+</ul>
+
+@if (editing() === null) {
+  <button type="button" class="btn btn-sm" [disabled]="busy()" (click)="startAdd()">Add Card</button>
+}
+
+@if (unassigned().length) {
+  <div class="cc-unassigned">
+    <h3>Card history not linked to a card</h3>
+    <p>
+      Saved before cards could be registered. It already counts as card activity (not in your bank balance or
+      ordinary expenses), but it isn't attached to a card. Link it to a registered card if it belongs to one.
+    </p>
+    <ul class="cc-list" role="list">
+      @for (g of unassigned(); track g.key) {
+        <li class="cc-item">
+          <div class="cc-head">
+            <h3 class="cc-name">{{ g.name }} <span class="cc-badge">Not linked</span></h3>
+            <span class="cc-limit">Outstanding {{ g.outstanding | currencyFormat: symbol() }}</span>
+          </div>
+          <p class="cc-activity">
+            Purchases {{ g.purchases | currencyFormat: symbol() }} ({{ g.purchaseCount }}) · Repayments {{ g.repayments | currencyFormat: symbol() }} ({{ g.repaymentCount }}) · Refunds {{ g.refunds | currencyFormat: symbol() }} ({{ g.refundCount }})
+          </p>
+          @if (activeCards().length) {
+            <div class="cc-link">
+              <select class="cc-select" [attr.aria-label]="'Card for ' + g.name" [value]="linkTarget()[g.key] ?? ''" (change)="chooseLinkTarget(g.key, $any($event.target).value)">
+                <option value="">Choose a card…</option>
+                @for (c of activeCards(); track c.id) {
+                  <option [value]="c.id">{{ c.name }}</option>
+                }
+              </select>
+              <button type="button" class="btn btn-secondary btn-sm" [disabled]="busy() || !linkTarget()[g.key]" (click)="askLink(g)">Link</button>
+            </div>
+          } @else {
+            <p class="cc-note">Add the card above to link this history to it.</p>
+          }
+        </li>
+      }
+    </ul>
+  </div>
+}
+<ng-template #cardForm>
+  <form class="cc-form" (ngSubmit)="saveForm()" novalidate>
+    <div class="form-group">
+      <label class="form-label" for="cc-name">Card name *</label>
+      <input id="cc-name" name="name" type="text" class="form-control" maxlength="60" autocomplete="off" placeholder="e.g. HDFC Millennia" [ngModel]="formName()" (ngModelChange)="formName.set($event)" />
+      @if (formErrors().name; as e) { <div class="form-error">{{ e }}</div> }
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="cc-limit">Credit limit *</label>
+      <input id="cc-limit" name="creditLimit" type="number" inputmode="decimal" min="1" step="0.01" class="form-control" placeholder="e.g. 100000" [ngModel]="formLimit()" (ngModelChange)="formLimit.set($event)" />
+      @if (formErrors().creditLimit; as e) { <div class="form-error">{{ e }}</div> }
+    </div>
+    <p class="cc-note">You don't need to enter what you owe now: outstanding is worked out from the card transactions you record.</p>
+    <div class="cc-actions">
+      <button type="button" class="btn btn-secondary btn-sm" [disabled]="busy()" (click)="cancelEdit()">Cancel</button>
+      <button type="submit" class="btn btn-sm" [disabled]="busy()">{{ editing() === "new" ? "Add Card" : "Save" }}</button>
+    </div>
+  </form>
+</ng-template>
+
+<app-confirm-dialog
+  [open]="!!confirm()"
+  [title]="confirm()?.title ?? ''"
+  [message]="confirm()?.message ?? ''"
+  [confirmText]="confirm()?.confirmText ?? 'Confirm'"
+  [danger]="confirm()?.danger ?? false"
+  (confirmed)="confirmed()"
+  (cancelled)="confirm.set(null)"
+/>

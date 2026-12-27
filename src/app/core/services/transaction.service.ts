@@ -61,10 +61,17 @@ export class TransactionService {
     this.bump();
   }
 
-  /** Tags (or with null, untags) several transactions with a trip. */
-  async setTrip(ids: string[], tripId: string | null): Promise<void> {
+  /**
+   * Tags (or with null, untags) several transactions with a trip. `retime`
+   * also moves the listed ones to a confirmed new date/time, atomically.
+   */
+  async setTrip(
+    ids: string[],
+    tripId: string | null,
+    retime?: ReadonlyMap<string, { date: string; time: string }>,
+  ): Promise<void> {
     if (ids.length === 0) return;
-    this.applyUpdates(await this.repo.setTrip(ids, tripId));
+    this.applyUpdates(await this.repo.setTrip(ids, tripId, retime));
   }
 
   /** Mirrors records already written to the database (e.g. by a trip delete). */

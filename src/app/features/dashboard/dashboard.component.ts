@@ -6,16 +6,19 @@ import { AnalyticsService } from "../../core/services/analytics.service";
 import { DemoDataService } from "../../core/services/demo-data.service";
 import { TripService } from "../../core/services/trip.service";
 import { ThemeService } from "../../core/services/theme.service";
+import { CreditCardService } from "../../core/services/credit-card.service";
 import {
   DateRangePreset,
   DATE_RANGE_PRESETS,
 } from "../../core/models/settings.model";
 import { EXPENSE_CATEGORIES, Transaction } from "../../core/models/transaction.model";
 import { getDateRange } from "../../core/utilities/date.util";
-import { toDateString } from "../../core/utilities/format.util";
+import { formatCurrency, toDateString } from "../../core/utilities/format.util";
 import { buildCategoryBreakdown } from "../../core/utilities/analytics.util";
+import { CARD_ENTRY_LABELS, cardLabel, cardMonthly, cardPaymentHistory, cardPeriodTotals, isCardPurchase } from "../../core/utilities/credit-card.util";
 import { categoryColor } from "../../core/utilities/category-colors";
-import { formatDayMonYear } from "../../core/utilities/trip.util";
+import { TRIP_LIFECYCLE_LABELS, formatDayMonYear } from "../../core/utilities/trip.util";
+import type { Trip } from "../../core/models/trip.model";
 import {
   ChartComponent,
   ChartSeries,
@@ -63,6 +66,7 @@ export class DashboardComponent implements OnInit {
   private demoData = inject(DemoDataService);
   private tripService = inject(TripService);
   private theme = inject(ThemeService);
+  private creditCards = inject(CreditCardService);
   private router = inject(Router);
 
   transactions = this.transactionService.transactions;
@@ -155,14 +159,74 @@ export class DashboardComponent implements OnInit {
 
   hasExpenses = computed(() => this.summary().totalExpenses > 0);
 
+  // ---- Credit card finance (kept apart from the ordinary figures above) ------------------
+  /** Cards to show: every active card, archived ones only while they still have activity, and unlinked history. */
+  cardAccounts = computed(() => {
+    const a = this.creditCards.accounts();
+    return [...a.cards.filter((c) => !c.archived || c.purchaseCount + c.repaymentCount + c.refundCount > 0), ...a.unassigned];
+  });
+  hasCardFinance = computed(() => this.cardAccounts().length > 0);
+  /** Purchases, repayments and refunds in the selected period. */
+  cardPeriod = computed(() => cardPeriodTotals(this.filteredTransactions()));
+  cardOutstanding = this.creditCards.totalOutstanding;
+  cardTotals = this.creditCards.totals;
+  readonly cardEntryLabels = CARD_ENTRY_LABELS;
+
+  cardMonthlyData = computed(() => cardMonthly(this.transactions(), this.monthlyData().map((m) => m.month)));
+  cardMonthlySeries = computed<ChartSeries[]>(() => [
+    { name: "Card purchases", data: this.cardMonthlyData().map((m) => m.purchases) },
+  ]);
+  /** Card colour (validated categorical slot 3; its dark-mode step on dark surfaces). */
+  cardColor = computed(() => (this.theme.isDark() ? "#00a888" : "#00b894"));
+  hasCardMonthly = computed(() => this.cardMonthlyData().some((m) => m.purchases > 0));
+
+  cardCategoryRows = computed(() => {
+    const dark = this.theme.isDark();
+    return buildCategoryBreakdown(this.filteredTransactions(), EXPENSE_CATEGORIES, isCardPurchase)
+      .filter((row) => row.amount > 0)
+      .map((row) => ({ ...row, color: categoryColor(row.category, dark) }));
+  });
+  maxCardCategoryAmount = computed(() => Math.max(0, ...this.cardCategoryRows().map((r) => r.amount)));
+
+  cardHistory = computed(() => cardPaymentHistory(this.filteredTransactions(), RECENT_COUNT));
+
+  cardName(tx: Transaction): string {
+    return cardLabel(tx, this.creditCards.byId());
+  }
+
+  cardBarWidth(amount: number): number {
+    const max = this.maxCardCategoryAmount();
+    return max > 0 ? (amount / max) * 100 : 0;
+  }
+
   // ---- Recent & trips ---------------------------------------------------------------------
   recentTransactions = computed(() =>
     this.analyticsService.getRecent(this.filteredTransactions(), RECENT_COUNT),
   );
 
   tripsOpen = signal(false);
+  /** Up to three trips: active first, then upcoming, then the most recently completed. */
   trips = computed(() => this.tripService.trips().slice(0, 3));
   tripCount = computed(() => this.tripService.trips().length);
+  readonly lifecycleLabels = TRIP_LIFECYCLE_LABELS;
+
+  /** " · 1 active · 2 upcoming" (only the phases that have trips besides completed ones). */
+  tripCountsText = computed(() => {
+    const counts = { active: 0, upcoming: 0, completed: 0 };
+    for (const phase of this.tripService.lifecycles().values()) counts[phase] += 1;
+    return [counts.active ? `${counts.active} active` : "", counts.upcoming ? `${counts.upcoming} upcoming` : ""]
+      .filter(Boolean)
+      .map((part) => ` · ${part}`)
+      .join("");
+  });
+
+  lifecycle(trip: Trip) {
+    return this.tripService.lifecycle(trip);
+  }
+
+  money(amount: number): string {
+    return formatCurrency(amount, this.symbol());
+  }
   tripSpend = computed(() => {
     const map = new Map<string, number>();
     for (const trip of this.trips()) map.set(trip.id, this.tripService.financials(trip).totalExpenses);

@@ -1,6 +1,46 @@
 <section class="sub" aria-labelledby="ai-backend-access-title">
   <h4 id="ai-backend-access-title" class="sub-heading">Backend access</h4>
 
+  <div class="readiness" [class.ready]="readiness().ready" role="status" aria-live="polite">
+    <strong class="readiness-head">{{ readiness().headline }}</strong>
+    <ol class="readiness-list">
+      @for (item of readiness().items; track item.id) {
+        <li [class]="'ready-' + item.state">
+          <span class="diag-icon" aria-hidden="true">{{ item.state === "ok" ? "✓" : item.state === "fail" ? "✕" : "○" }}</span>
+          <span class="diag-label">{{ item.label }}</span>
+          <span class="diag-detail">{{ item.detail }}<span class="visually-hidden"> ({{ item.state === "ok" ? "done" : item.state === "fail" ? "failed" : "to do" }})</span></span>
+        </li>
+      }
+    </ol>
+  </div>
+
+  <details class="explain">
+    <summary>What are the address, the access code and the API key?</summary>
+    <dl>
+      <dt>AI service address</dt>
+      <dd>
+        The web address of <em>your</em> LifeOS AI service: a second Netlify site you deploy from this
+        project with <code>LIFEOS_SITE_ROLE=api</code>. The phone can't use the website itself, because that site
+        is password-protected. LifeOS has no shared public AI server, so there is no address to look up. Netlify
+        shows yours under the API site's Domain settings. It isn't secret.
+      </dd>
+      <dt>Access code</dt>
+      <dd>
+        A long random code <em>you</em> generate once (see the README, "API-only site"). The API site stores
+        only its SHA-256 hash (<code>AI_ACCESS_CODE_SHA256</code>) and refuses requests without the code, so
+        strangers can't use your AI service. It is not your OpenAI/Gemini key. It is saved only on this phone.
+      </dd>
+      <dt>AI provider API key</dt>
+      <dd>
+        Your own OpenAI / Gemini / Anthropic / … key, pasted under "AI providers" below. The service checks
+        it with the provider once and gives back an encrypted copy, which is what this phone keeps. The
+        service's own secret (<code>AI_CREDENTIAL_SECRET</code>) stays on Netlify and never comes to the app.
+        A key alone isn't enough: every AI request goes through the service, so the address and access
+        code must work first.
+      </dd>
+    </dl>
+  </details>
+
   <div class="access-block">
     <span class="field-label">AI service address</span>
     @if (editingUrl()) {
@@ -12,7 +52,7 @@
           autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
-          placeholder="lifeos-api.netlify.app"
+          placeholder="your-api-site.netlify.app"
           aria-label="AI service address"
           [value]="urlInput()"
           (input)="onUrlInput($event)"

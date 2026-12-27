@@ -16,12 +16,18 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // "standard" (default): every LifeOS feature except SMS import — no READ_SMS,
-    // no SMS plugin. Installs normally, including where Play Protect blocks
-    // sideloaded apps that request SMS access.
-    // "smsImport": adds the on-device SMS importer and READ_SMS. Distribute only
-    // where that permission is allowed (e.g. Google Play with an approved
-    // Permissions Declaration).
+    // "standard" (default, the active release): every LifeOS feature except SMS
+    // import — no READ_SMS, no SMS plugin. Installs normally, including where
+    // Play Protect blocks sideloaded apps that request SMS access.
+    // "smsImport": POSTPONED — not built by the workflow or build:android, and
+    // the web app has no SMS screens in this release. Kept (with
+    // src/smsImport) so the feature can return: docs/sms-import-postponed.md.
+    // It adds the on-device SMS importer and READ_SMS. Play Protect
+    // blocks it when installed from a browser, messaging app or file manager
+    // (docs/android-sms-install.md); install it with adb, or through Google Play
+    // after an approved Permissions Declaration (docs/google-play-sms.md).
+    // Both flavors share one applicationId on purpose: installing one over the
+    // other (same signing key) is an update that keeps all LifeOS data.
     flavorDimensions = ["features"]
     productFlavors {
         standard {
@@ -33,11 +39,39 @@ android {
             versionNameSuffix "-sms"
         }
     }
+    // Release signing with your own long-lived key, only when it is provided
+    // (never committed): LIFEOS_KEYSTORE_FILE, LIFEOS_KEYSTORE_PASSWORD,
+    // LIFEOS_KEY_ALIAS, LIFEOS_KEY_PASSWORD. Debug builds use the machine's
+    // debug key, which differs between computers and every CI run — so an APK
+    // from one cannot update one installed from another.
+    def releaseKeystore = System.getenv('LIFEOS_KEYSTORE_FILE')
+    signingConfigs {
+        if (releaseKeystore) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv('LIFEOS_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('LIFEOS_KEY_ALIAS')
+                keyPassword System.getenv('LIFEOS_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (releaseKeystore) {
+                signingConfig signingConfigs.release
+            }
         }
+    }
+}
+
+// Clear file names: LifeOS-standard-debug.apk, LifeOS-SMS-debug.apk,
+// LifeOS-standard-release.apk, LifeOS-SMS-release.apk.
+android.applicationVariants.configureEach { variant ->
+    variant.outputs.configureEach {
+        def label = variant.flavorName == 'smsImport' ? 'SMS' : 'standard'
+        outputFileName = "LifeOS-${label}-${variant.buildType.name}.apk"
     }
 }
 

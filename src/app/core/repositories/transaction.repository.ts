@@ -21,6 +21,9 @@ const CLEARABLE_FIELDS: (keyof Transaction)[] = [
   "tripDescription",
   "tripMemory",
   "cashDenominations",
+  "cardEntry",
+  "cardId",
+  "cardName",
 ];
 
 export function generateId(): string {
@@ -136,7 +139,16 @@ export class TransactionRepository {
   }
 
   /** Assigns (or, with null, removes) the trip of several transactions in one write. */
-  async setTrip(ids: string[], tripId: string | null): Promise<Transaction[]> {
+  /**
+   * Tags (or with null, untags) transactions with a trip. `retime` moves the
+   * listed transactions to a new date/time in the same database transaction
+   * (used when the user confirms moving an out-of-range transaction to the trip start).
+   */
+  async setTrip(
+    ids: string[],
+    tripId: string | null,
+    retime: ReadonlyMap<string, { date: string; time: string }> = new Map(),
+  ): Promise<Transaction[]> {
     return db.transaction("rw", db.transactions, async () => {
       const records = (await db.transactions.bulkGet(ids)).filter(
         (t): t is Transaction => !!t,
@@ -146,6 +158,12 @@ export class TransactionRepository {
         const next: Transaction = { ...t, updatedAt: now };
         if (tripId) {
           next.tripId = tripId;
+          const moved = retime.get(t.id);
+          if (moved) {
+            next.date = moved.date;
+            next.time = moved.time;
+            next.sortKey = transactionSortKey(next);
+          }
         } else {
           delete next.tripId;
           delete next.tripDescription;

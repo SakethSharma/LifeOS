@@ -4,9 +4,11 @@
  *   known) → `cap sync android` → optionally the APK(s).
  *
  *   npm run build:android                 # web build + sync
- *   npm run build:android -- --apk=standard
- *   npm run build:android -- --apk=sms    # the smsImport flavor (READ_SMS)
- *   npm run build:android -- --apk=all
+ *   npm run build:android -- --apk=standard   # → LifeOS-standard-debug.apk (no SMS permission)
+ *
+ * SMS import is postponed (docs/sms-import-postponed.md): the app has no SMS
+ * screens in this release, so `--apk=sms` is refused and `--apk=all` builds
+ * the standard APK only.
  *
  * The AI service address (LIFEOS_AI_BACKEND_URL) comes from the environment
  * or the git-ignored .env file. It's a public https:// address, not a secret,
@@ -18,7 +20,8 @@
  * locally built APK had no AI backend at all.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -27,6 +30,18 @@ const FLAVOR_TASKS = {
   standard: 'assembleStandardDebug',
   sms: 'assembleSmsImportDebug',
 };
+
+/** Where Gradle writes a debug APK (names set in android/app/build.gradle). */
+export function apkPath(flavor) {
+  const dir = flavor === 'sms' ? 'smsImport' : 'standard';
+  const label = flavor === 'sms' ? 'SMS' : 'standard';
+  return `android/app/build/outputs/apk/${dir}/debug/LifeOS-${label}-debug.apk`;
+}
+
+/** SHA-256 (hex) of a file: the value the Play Protect appeal form asks for. */
+export function fileSha256(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
 
 /** A plain https:// origin (no path, query or credentials), or null. */
 export function normalizeBackendUrl(value) {
@@ -71,21 +86,38 @@ function run(command, args, cwd = PROJECT_ROOT) {
   }
 }
 
+/**
+ * APKs to build for an --apk= value. The SMS APK is not part of the active
+ * release: its screens are switched off in the app, so it would request
+ * READ_SMS without using it.
+ */
+export function apkFlavorsFor(arg) {
+  if (!arg) return { flavors: [] };
+  if (arg === 'standard' || arg === 'all') return { flavors: ['standard'] };
+  if (arg === 'sms') {
+    return {
+      error:
+        'SMS import is postponed in this release (Play Protect / Google Play SMS restrictions). ' +
+        'Only the standard APK is built. To bring SMS import back, follow docs/sms-import-postponed.md.',
+    };
+  }
+  return { error: `Unknown --apk=${arg}. Use --apk=standard.` };
+}
+
 function main() {
   const apkArg = process.argv.find((a) => a.startsWith('--apk='))?.slice(6) ?? '';
-  const flavors = apkArg === 'all' ? ['standard', 'sms'] : apkArg ? [apkArg] : [];
-  for (const f of flavors) {
-    if (!FLAVOR_TASKS[f]) {
-      console.error(`Unknown --apk=${f}. Use standard, sms or all.`);
-      process.exit(1);
-    }
+  const choice = apkFlavorsFor(apkArg);
+  if (choice.error) {
+    console.error(`✕ ${choice.error}`);
+    process.exit(1);
   }
+  const flavors = choice.flavors;
 
   const envFile = join(PROJECT_ROOT, '.env');
   const setting = resolveBackendSetting(process.env, existsSync(envFile) ? readFileSync(envFile, 'utf8') : null);
 
   if (setting.problem === 'invalid') {
-    console.error('✕ LIFEOS_AI_BACKEND_URL must be an https:// address with no path, e.g. https://lifeos-api.netlify.app');
+    console.error('✕ LIFEOS_AI_BACKEND_URL must be an https:// address with no path, e.g. https://your-api-site.netlify.app');
     process.exit(1);
   }
   if (setting.url) {
@@ -105,8 +137,13 @@ function main() {
   for (const f of flavors) run(gradlew, [FLAVOR_TASKS[f]], join(PROJECT_ROOT, 'android'));
 
   for (const f of flavors) {
-    const dir = f === 'sms' ? 'smsImport' : 'standard';
-    console.log(`APK: android/app/build/outputs/apk/${dir}/debug/app-${dir}-debug.apk`);
+    const rel = apkPath(f);
+    const abs = join(PROJECT_ROOT, rel);
+    if (!existsSync(abs)) {
+      console.error(`✕ Expected APK not found: ${rel}`);
+      process.exit(1);
+    }
+    console.log(`APK: ${rel}  (${statSync(abs).size} bytes, SHA-256 ${fileSha256(abs)})`);
   }
 }
 

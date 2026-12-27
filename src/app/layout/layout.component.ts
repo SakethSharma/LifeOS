@@ -14,12 +14,8 @@ import { SettingsService } from "../core/services/settings.service";
 import { ThemeService } from "../core/services/theme.service";
 import { BackButtonService } from "../core/services/back-button.service";
 import { AppFooterComponent } from "../shared/components/app-footer/app-footer.component";
+import { BOTTOM_NAV_ITEMS, SIDEBAR_NAV_ITEMS } from "./nav-items";
 
-interface NavItem {
-  label: string;
-  icon: string;
-  route: string;
-}
 
 @Component({
   selector: "app-layout",
@@ -52,66 +48,9 @@ export class LayoutComponent {
 
   isDark = this.themeService.isDark;
 
-  navItems: NavItem[] = [
-    {
-      label: "Dashboard",
-      icon: "dashboard",
-      route: "/dashboard",
-    },
-    {
-      label: "Transactions",
-      icon: "transactions",
-      route: "/transactions",
-    },
-    {
-      label: "Trips",
-      icon: "trips",
-      route: "/trips",
-    },
-    {
-      label: "AI Insights",
-      icon: "ai",
-      route: "/ai-insights",
-    },
-    {
-      label: "Info",
-      icon: "info",
-      route: "/info",
-    },
-    {
-      label: "Settings",
-      icon: "settings",
-      route: "/settings",
-    },
-  ];
+  readonly navItems = SIDEBAR_NAV_ITEMS;
 
-  bottomNavItems: NavItem[] = [
-    {
-      label: "Home",
-      icon: "home",
-      route: "/home",
-    },
-    {
-      label: "Dashboard",
-      icon: "dashboard",
-      route: "/dashboard",
-    },
-    {
-      label: "Transactions",
-      icon: "transactions",
-      route: "/transactions",
-    },
-    {
-      label: "Trips",
-      icon: "trips",
-      route: "/trips",
-    },
-    {
-      label: "AI",
-      icon: "ai",
-      route: "/ai-insights",
-    },
-  ];
+  readonly bottomNavItems = BOTTOM_NAV_ITEMS;
 
   /**
    * True while a text field has focus on a phone-sized screen, i.e. the
@@ -189,6 +128,9 @@ export class LayoutComponent {
 
       transactions:
         '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+
+      reports:
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="17" x2="8" y2="13"/><line x1="12" y1="17" x2="12" y2="11"/><line x1="16" y1="17" x2="16" y2="15"/></svg>',
 
       trips:
         '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="3" y1="13" x2="21" y2="13"/></svg>',

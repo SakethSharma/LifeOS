@@ -3,7 +3,7 @@ import { fromMinor, toMinor } from './money.util';
 
 /** Notes and coins offered for the optional cash breakdown, largest first. */
 const DENOMINATIONS: Record<string, number[]> = {
-  INR: [500, 200, 100, 50, 20, 10, 5, 2, 1],
+  INR: [2000, 500, 200, 100, 50, 20, 10, 5, 2, 1],
   USD: [100, 50, 20, 10, 5, 2, 1],
   EUR: [500, 200, 100, 50, 20, 10, 5, 2, 1],
   GBP: [50, 20, 10, 5, 2, 1],

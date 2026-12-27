@@ -28,7 +28,7 @@
           </p>
         }
       </div>
-      <span class="status-badge" [class.is-active]="t.status === 'active'">{{ t.status === "active" ? "Active" : "Completed" }}</span>
+      <span class="status-badge" [class.is-active]="phase() === 'active'" [class.is-upcoming]="phase() === 'upcoming'">{{ lifecycleLabels[phase()] }}</span>
     </div>
 
     <!-- 2. Dates -->
@@ -47,9 +47,9 @@
 
     <div class="head-actions">
       <button type="button" class="btn btn-sm btn-secondary" (click)="editingTrip.set(true)">Edit</button>
-      @if (t.status === "active") {
+      @if (phase() === "active") {
         <button type="button" class="btn btn-sm" [disabled]="busy()" (click)="endTrip()">End Trip</button>
-      } @else {
+      } @else if (phase() === "completed") {
         <button type="button" class="btn btn-sm btn-secondary" [disabled]="busy()" (click)="reopenTrip()">Reopen Trip</button>
       }
       <button type="button" class="btn btn-sm btn-ghost danger-text" (click)="confirm.set({ kind: 'delete-trip' })">Delete</button>
@@ -112,7 +112,7 @@
             <span class="balance-name">{{ isCash ? "Cash" : "Online / UPI" }}</span>
             <span class="balance-now">{{ (isCash ? fin.expectedCash : fin.expectedOnline) | currencyFormat: symbol() }}</span>
             <span class="balance-sub">
-              {{ t.status === "active" ? "now" : "at the end" }} · started with {{ (isCash ? fin.initialCash : fin.initialOnline) | currencyFormat: symbol() }}
+              {{ phase() === "completed" ? "at the end" : "now" }} · started with {{ (isCash ? fin.initialCash : fin.initialOnline) | currencyFormat: symbol() }}
             </span>
             <span class="balance-sub">Spent {{ (isCash ? fin.cashSpending : fin.onlineSpending) | currencyFormat: symbol() }}</span>
             @if ((isCash ? fin.expectedCash : fin.expectedOnline) < 0) {
@@ -125,6 +125,12 @@
       @if (fin.unspecifiedSpending > 0) {
         <p class="muted small">
           {{ fin.unspecifiedSpending | currencyFormat: symbol() }} of spending has no payment method, so it isn't taken from either balance. Set Cash or an online method on those transactions to include it.
+        </p>
+      }
+
+      @if (fin.cardSpending > 0) {
+        <p class="muted small">
+          {{ fin.cardSpending | currencyFormat: symbol() }} was charged to credit cards: it counts as trip spending but isn't taken from either balance until the card bill is paid.
         </p>
       }
 
@@ -253,15 +259,17 @@
       @if (fin.totalExpenses === 0) {
         <p class="muted small">Analysis appears once this trip has expenses.</p>
       } @else {
-        <h3 class="section-label">Cash vs online</h3>
-        <div class="split" role="img" [attr.aria-label]="'Cash ' + money(fin.cashSpending) + ', online ' + money(fin.onlineSpending) + (fin.unspecifiedSpending ? ', not recorded ' + money(fin.unspecifiedSpending) : '')">
+        <h3 class="section-label">{{ fin.cardSpending > 0 ? "Cash, online and card" : "Cash vs online" }}</h3>
+        <div class="split" role="img" [attr.aria-label]="'Cash ' + money(fin.cashSpending) + ', online ' + money(fin.onlineSpending) + (fin.cardSpending ? ', credit card ' + money(fin.cardSpending) : '') + (fin.unspecifiedSpending ? ', not recorded ' + money(fin.unspecifiedSpending) : '')">
           @if (fin.cashSpending > 0) { <span class="seg seg-cash" [style.flex-grow]="fin.cashSpending"></span> }
           @if (fin.onlineSpending > 0) { <span class="seg seg-online" [style.flex-grow]="fin.onlineSpending"></span> }
+          @if (fin.cardSpending > 0) { <span class="seg seg-card" [style.flex-grow]="fin.cardSpending"></span> }
           @if (fin.unspecifiedSpending > 0) { <span class="seg seg-none" [style.flex-grow]="fin.unspecifiedSpending"></span> }
         </div>
         <ul class="split-legend" role="list">
           <li><span class="dot seg-cash"></span>Cash {{ fin.cashSpending | currencyFormat: symbol() }}</li>
           <li><span class="dot seg-online"></span>Online {{ fin.onlineSpending | currencyFormat: symbol() }}</li>
+          @if (fin.cardSpending > 0) { <li><span class="dot seg-card"></span>Credit card {{ fin.cardSpending | currencyFormat: symbol() }}</li> }
           @if (fin.unspecifiedSpending > 0) { <li><span class="dot seg-none"></span>Not recorded {{ fin.unspecifiedSpending | currencyFormat: symbol() }}</li> }
         </ul>
 
@@ -475,6 +483,10 @@
         </div>
       </div>
     </div>
+  }
+
+  @if (linkMismatch(); as lm) {
+    <app-trip-date-mismatch-dialog [trip]="t" [items]="lm.items" [busy]="busy()" (confirmed)="confirmLinkMismatch()" (cancelled)="linkMismatch.set(null)" />
   }
 
   @if (moneyDialog(); as md) {

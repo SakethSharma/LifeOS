@@ -5,14 +5,17 @@
  * Format history:
  * - 1.0.0: { version, exportedAt, transactions, settings }
  * - 2.0.0: adds trips and tripLedger (balance transfers / adjustments).
- * Both are accepted on import; v1 files simply have no trips.
+ * - 3.0.0: adds creditCards (registered cards: name and credit limit).
+ * All are accepted on import; older files simply have no trips or cards.
  */
 import type { Transaction } from '../models/transaction.model';
+import type { CreditCard } from '../models/credit-card.model';
+import { CARD_ENTRY_LABELS, cardLabel, normalizeCardName } from './credit-card.util';
 import type { Trip, TripBalanceEntry } from '../models/trip.model';
 import { normalizeImportedTransaction } from '../repositories/transaction-migration';
 import { roundMoney } from './money.util';
 
-export const BACKUP_VERSION = '2.0.0';
+export const BACKUP_VERSION = '3.0.0';
 /** Larger files are refused before parsing (protects the page from freezing). */
 export const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
 
@@ -23,6 +26,7 @@ export interface BackupFile {
   transactions: Transaction[];
   trips: Trip[];
   tripLedger: TripBalanceEntry[];
+  creditCards: CreditCard[];
   settings: Record<string, unknown> | null;
 }
 
@@ -31,6 +35,7 @@ export interface ParsedBackup {
   transactions: Transaction[];
   trips: Trip[];
   tripLedger: TripBalanceEntry[];
+  creditCards: CreditCard[];
 }
 
 export type BackupParseResult = { ok: true; data: ParsedBackup } | { ok: false; error: string };
@@ -41,8 +46,9 @@ export function buildBackup(
   tripLedger: TripBalanceEntry[],
   settings: Record<string, unknown> | null,
   now: Date = new Date(),
+  creditCards: CreditCard[] = [],
 ): BackupFile {
-  return { version: BACKUP_VERSION, exportedAt: now.toISOString(), app: 'LifeOS', transactions, trips, tripLedger, settings };
+  return { version: BACKUP_VERSION, exportedAt: now.toISOString(), app: 'LifeOS', transactions, trips, tripLedger, creditCards, settings };
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -70,7 +76,7 @@ export function parseBackup(text: string): BackupParseResult {
   }
 
   const major = Number(String(parsed['version']).split('.')[0]);
-  if (!(major >= 1 && major <= 2)) {
+  if (!(major >= 1 && major <= 3)) {
     return { ok: false, error: `Backup version ${parsed['version']} isn't supported by this version of LifeOS.` };
   }
 
@@ -139,7 +145,26 @@ export function parseBackup(text: string): BackupParseResult {
     tripLedger.push({ ...raw, amount: roundMoney(raw['amount']), createdAt: isStr(raw['createdAt']) ? raw['createdAt'] : nowIso } as unknown as TripBalanceEntry);
   }
 
-  return { ok: true, data: { version: String(parsed['version']), transactions, trips, tripLedger } };
+  const creditCards: CreditCard[] = [];
+  const rawCards = parsed['creditCards'] ?? [];
+  if (!Array.isArray(rawCards)) return { ok: false, error: 'The credit cards in this backup are unreadable.' };
+  for (const [i, raw] of rawCards.entries()) {
+    const name = isObj(raw) && typeof raw['name'] === 'string' ? normalizeCardName(raw['name']) : '';
+    if (!isObj(raw) || !isStr(raw['id']) || !name || !isMoney(raw['creditLimit']) || raw['creditLimit'] <= 0) {
+      return { ok: false, error: `Credit card ${i + 1} is missing its id, name or credit limit.` };
+    }
+    const card: CreditCard = {
+      id: raw['id'],
+      name,
+      creditLimit: roundMoney(raw['creditLimit']),
+      createdAt: isStr(raw['createdAt']) ? raw['createdAt'] : nowIso,
+      updatedAt: isStr(raw['updatedAt']) ? raw['updatedAt'] : nowIso,
+    };
+    if (raw['archived'] === true) card.archived = true;
+    creditCards.push(card);
+  }
+
+  return { ok: true, data: { version: String(parsed['version']), transactions, trips, tripLedger, creditCards } };
 }
 
 // ---- CSV ---------------------------------------------------------------------------------
@@ -147,10 +172,20 @@ export function parseBackup(text: string): BackupParseResult {
 const CSV_HEADERS = [
   'ID', 'Type', 'Amount', 'Category', 'Date', 'Time', 'Description', 'Payment Method', 'Merchant',
   'Notes', 'Special Notes', 'Trip', 'Trip Note', 'Trip Memory', 'Created At',
+  // Added with credit card tracking; at the end so earlier columns keep their positions.
+  'Credit Card', 'Card Entry',
 ];
 
-/** RFC 4180 CSV; cells that spreadsheets would run as formulas are prefixed with '. */
-export function transactionsCsv(transactions: Transaction[], tripTitles: ReadonlyMap<string, string>): string {
+/**
+ * RFC 4180 CSV; cells that spreadsheets would run as formulas are prefixed
+ * with '. The card column shows the registered card's current name, or the
+ * name saved with the entry when it isn't linked to a registered card.
+ */
+export function transactionsCsv(
+  transactions: Transaction[],
+  tripTitles: ReadonlyMap<string, string>,
+  cardsById: ReadonlyMap<string, CreditCard> = new Map(),
+): string {
   const rows = transactions.map((t) => [
     t.id,
     t.type,
@@ -167,6 +202,8 @@ export function transactionsCsv(transactions: Transaction[], tripTitles: Readonl
     t.tripDescription ?? '',
     t.tripMemory ?? '',
     t.createdAt,
+    t.cardEntry ? cardLabel(t, cardsById) : '',
+    t.cardEntry ? (CARD_ENTRY_LABELS[t.cardEntry] ?? '') : '',
   ]);
   return [CSV_HEADERS, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
 }

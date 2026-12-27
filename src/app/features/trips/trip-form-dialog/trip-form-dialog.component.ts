@@ -9,7 +9,7 @@ import { generateId } from '../../../core/repositories/transaction.repository';
 import { toDateString } from '../../../core/utilities/format.util';
 import { denominationMismatch } from '../../../core/utilities/denomination.util';
 import { roundMoney } from '../../../core/utilities/money.util';
-import { formatTripDate } from '../../../core/utilities/trip.util';
+import { formatTripDate, itineraryDateBounds, itineraryOutOfRange } from '../../../core/utilities/trip.util';
 import { DateFieldComponent } from '../../../shared/components/date-field/date-field.component';
 import { TimeFieldComponent } from '../../../shared/components/time-field/time-field.component';
 import { DenominationInputComponent } from '../../../shared/components/denomination-input/denomination-input.component';
@@ -57,6 +57,22 @@ export class TripFormDialogComponent implements OnInit, OnDestroy {
   saveError = signal<string | null>(null);
 
   formatDate = formatTripDate;
+
+  /** Dates itinerary stops may use; follows the start/end date as they change. */
+  itineraryBounds = computed(() => itineraryDateBounds(this.startDate(), this.endDate()));
+
+  /** Stops dated outside the current trip dates (kept, never deleted; saving waits until they're fixed). */
+  outOfRangeStops = computed(() => itineraryOutOfRange(this.roadmap(), this.startDate(), this.endDate()));
+
+  /** "Fort Aguada — 21-DEC-2026 MONDAY" for the warning list. */
+  stopLabel(item: TripRoadmapItem): string {
+    return `${item.title.trim() || 'Untitled stop'} — ${formatTripDate(item.date)}`;
+  }
+
+  /** Clears the date of an out-of-range stop so it can be re-picked (the stop itself is kept). */
+  clearStopDate(id: string): void {
+    this.updateRoadmap(id, { date: '' });
+  }
 
   ngOnInit(): void {
     this.unregisterBack = this.backButton.register(() => this.close());
@@ -160,6 +176,8 @@ export class TripFormDialogComponent implements OnInit, OnDestroy {
     }
     if (this.roadmap().some((r) => !r.title.trim() && (r.notes?.trim() || r.date))) {
       e['roadmap'] = 'Give each itinerary item a title (or remove it)';
+    } else if (this.outOfRangeStops().length) {
+      e['roadmap'] = 'Some itinerary stops are dated outside the trip dates. Change their dates, or change the trip start/end date, before saving.';
     }
 
     this.errors.set(e);

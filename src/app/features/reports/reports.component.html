@@ -1,0 +1,375 @@
+<app-page-header title="Financial Reports" subtitle="A clear, private report of your money for any period, ready to download as PDF" />
+
+<section class="card picker" aria-labelledby="period-heading">
+  <h2 id="period-heading" class="picker-title">Choose a period</h2>
+
+  <div class="segmented kind-switch" role="group" aria-label="Report period type">
+    @for (k of kinds; track k.value) {
+      <button type="button" [attr.aria-pressed]="selection().kind === k.value" (click)="setKind(k.value)">{{ k.label }}</button>
+    }
+  </div>
+
+  <div class="fields">
+    @switch (selection().kind) {
+      @case ("monthly") {
+        <label class="field">
+          <span class="form-label">Month</span>
+          <app-select [options]="monthOptions" [value]="'' + selection().month" (valueChange)="setNumber('month', $event)" ariaLabel="Month" />
+        </label>
+      }
+      @case ("quarterly") {
+        <label class="field">
+          <span class="form-label">Quarter</span>
+          <app-select [options]="quarterOptions" [value]="'' + selection().quarter" (valueChange)="setNumber('quarter', $event)" ariaLabel="Quarter" />
+        </label>
+      }
+      @case ("semiannual") {
+        <label class="field">
+          <span class="form-label">Half-year</span>
+          <app-select [options]="halfOptions" [value]="'' + selection().half" (valueChange)="setNumber('half', $event)" ariaLabel="Half-year" />
+        </label>
+      }
+    }
+
+    @if (selection().kind === "custom") {
+      <div class="field">
+        <span class="form-label">Start date</span>
+        <app-date-field [value]="selection().customStart" (valueChange)="update({ customStart: $event })" ariaLabel="Start date" />
+      </div>
+      <div class="field">
+        <span class="form-label">End date</span>
+        <app-date-field [value]="selection().customEnd" (valueChange)="update({ customEnd: $event })" ariaLabel="End date" />
+      </div>
+    } @else {
+      <label class="field">
+        <span class="form-label">Year</span>
+        <app-select [options]="yearOptions()" [value]="'' + selection().year" (valueChange)="setNumber('year', $event)" ariaLabel="Year" />
+      </label>
+    }
+  </div>
+
+  <div class="resolved" aria-live="polite">
+    @if (period(); as p) {
+      <span class="resolved-label">{{ p.label }}</span>
+      <span class="resolved-range"
+        >From <strong>{{ p.rangeLabel.split(" to ")[0] }}</strong> to <strong>{{ p.rangeLabel.split(" to ")[1] }}</strong> ·
+        {{ p.days }} day{{ p.days === 1 ? "" : "s" }}</span
+      >
+    } @else {
+      <span class="resolved-error" role="alert">{{ resolveError() }}</span>
+    }
+  </div>
+
+  <div class="actions">
+    <button type="button" class="btn generate-btn" (click)="generate()" [disabled]="!period() || busy() !== null" [attr.aria-busy]="busy() === 'generate'">
+      @if (busy() === "generate") {
+        <span class="btn-spinner" aria-hidden="true"></span> Preparing…
+      } @else {
+        Generate Report
+      }
+    </button>
+    <button type="button" class="btn btn-secondary" (click)="download()" [disabled]="!period() || busy() !== null" [attr.aria-busy]="busy() === 'pdf'">
+      @if (busy() === "pdf") {
+        <span class="btn-spinner" aria-hidden="true"></span> Creating PDF…
+      } @else {
+        Download PDF
+      }
+    </button>
+  </div>
+
+  @if (busy() === "pdf") {
+    <p class="notice" role="status">Creating the PDF on this device. Long statements can take a few seconds.</p>
+  }
+  @if (error(); as e) {
+    <p class="notice notice-error" role="alert">{{ e }}</p>
+  }
+  @if (message(); as m) {
+    <p class="notice" [class.notice-error]="m.kind === 'error'" [class.notice-ok]="m.kind === 'ok'" role="status">{{ m.text }}</p>
+  }
+  @if (stale() && busy() !== "generate" && report(); as r) {
+    <p class="status is-stale" role="status">The report below is for {{ r.period.label }}. Select Generate Report to update it for the chosen period or your latest changes.</p>
+  }
+
+  <p class="privacy">Worked out on this device from your LifeOS records. No AI is used and nothing is uploaded.</p>
+</section>
+
+@if (busy() === "generate") {
+  <div class="report-shell" [style]="cssVars()">
+    <div class="loading" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <p class="loading-title">Preparing your financial report…</p>
+      <p class="loading-sub">Adding up your income, spending, cards and trips on this device.</p>
+    </div>
+  </div>
+} @else if (document(); as doc) {
+  <article class="report" #reportEl [style]="cssVars()" [attr.data-mode]="doc.mode" aria-label="Personal Financial Health Report">
+    <header class="r-cover">
+      <div class="r-cover-top">
+        <span class="r-brand">Life<span>OS</span></span>
+        <span class="r-generated">Generated {{ doc.generatedLabel }}</span>
+      </div>
+      <span class="r-cover-rule" aria-hidden="true"></span>
+      <h2 class="r-doc-title">{{ doc.title }}</h2>
+      <p class="r-doc-period">{{ doc.periodLabel }}</p>
+      <p class="r-doc-range">{{ doc.rangeLabel }} · {{ doc.transactionCount }} transaction{{ doc.transactionCount === 1 ? "" : "s" }} recorded</p>
+      <nav class="r-toc" aria-label="Report sections">
+        @for (s of doc.sections; track s.id) {
+          <button type="button" (click)="scrollToSection(s.id)"><span class="r-toc-n">{{ s.number }}</span>{{ s.title }}</button>
+        }
+      </nav>
+    </header>
+
+    @if (!doc.hasData) {
+      <div class="r-empty" role="status">
+        <p class="r-empty-title">No transactions in {{ doc.periodLabel }}</p>
+        <p>Nothing is recorded in LifeOS between {{ doc.rangeLabel.replace(" to ", " and ") }}, so the figures below are all zero. Choose another period, or add transactions and generate again.</p>
+      </div>
+    }
+
+    @for (s of doc.sections; track s.id) {
+      <section class="r-section" [class.appendix]="s.appendix" [id]="'sec-' + s.id" [attr.aria-labelledby]="'sec-title-' + s.id">
+        <header class="r-sec-head">
+          <span class="r-sec-n" aria-hidden="true">{{ s.number }}</span>
+          <div>
+            <p class="r-sec-kicker">{{ s.appendix ? "Appendix · Section " + s.number : "Section " + s.number }}</p>
+            <h2 class="r-sec-title" [id]="'sec-title-' + s.id">{{ s.title }}</h2>
+            <p class="r-sec-question">{{ s.question }}</p>
+          </div>
+        </header>
+        @if (s.intro) {
+          <p class="r-intro">{{ s.intro }}</p>
+        }
+
+        @for (b of s.blocks; track $index) {
+          @switch (b.type) {
+            @case ("kpis") {
+              <div class="r-kpis" [attr.data-per-row]="b.perRow">
+                @for (k of b.items; track k.label) {
+                  <div class="r-kpi" [attr.data-accent]="k.accent">
+                    <span class="r-kpi-accent" aria-hidden="true"></span>
+                    <span class="r-kpi-label">{{ k.label }}</span>
+                    <span class="r-kpi-value" [attr.data-tone]="k.valueTone ?? null">{{ k.value }}</span>
+                    @if (k.meter) {
+                      <img class="r-kpi-meter" [src]="svgUrl(k.meter.chart.svg)" alt="" />
+                    }
+                    <span class="r-kpi-explain">{{ k.explain }}</span>
+                    @if (k.trend) {
+                      <span class="r-trend" [attr.data-tone]="k.trend.tone">
+                        <svg class="r-dir" viewBox="0 0 8 7" aria-hidden="true"><polygon [attr.points]="arrowPoints(k.trend.direction)" /></svg>
+                        {{ k.trend.text }}
+                      </span>
+                    }
+                  </div>
+                }
+              </div>
+            }
+            @case ("summary") {
+              <p class="r-summary">{{ b.lines.join(" ") }}</p>
+            }
+            @case ("lead") {
+              <p class="r-lead">{{ b.text }}</p>
+            }
+            @case ("flow") {
+              <div class="r-flow">
+                <h3 class="r-h3">{{ b.title }}</h3>
+                <ul>
+                  @for (row of b.rows; track row.label) {
+                    <li [class.total]="row.total">
+                      <span class="op" aria-hidden="true">{{ row.op }}</span>
+                      <span class="lbl">{{ row.label }}@if (row.explain) {<small>{{ row.explain }}</small>}</span>
+                      <span class="amt">{{ row.amount }}</span>
+                    </li>
+                  }
+                </ul>
+                @if (b.footnote) {
+                  <p class="r-footnote">{{ b.footnote }}</p>
+                }
+              </div>
+            }
+            @case ("subheading") {
+              <h3 class="r-subheading">{{ b.text }}</h3>
+            }
+            @case ("paragraph") {
+              <p class="r-p">{{ b.text }}</p>
+            }
+            @case ("note") {
+              <p class="r-note" [attr.data-tone]="b.tone">{{ b.text }}</p>
+            }
+            @case ("chart") {
+              <figure class="r-chart">
+                <figcaption class="r-h3">{{ b.title }}</figcaption>
+                <img [src]="svgUrl(b.chart.svg)" [attr.width]="b.chart.width" [attr.height]="b.chart.height" [alt]="b.title + ' ' + b.alt" loading="lazy" />
+                @if (b.caption) {
+                  <p class="r-caption">{{ b.caption }}</p>
+                }
+              </figure>
+            }
+            @case ("table") {
+              @if (b.title) {
+                <h3 class="r-h3">{{ b.title }}</h3>
+              }
+              <div class="r-table-wrap">
+                <table class="r-table" [class.r-table-stack]="stackOnPhone(b.columns)">
+                  <thead>
+                    <tr>
+                      @for (c of b.columns; track $index) {
+                        <th [class]="'a-' + (c.align ?? 'left')" scope="col">{{ c.label }}</th>
+                      }
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (row of b.rows; track $index) {
+                      <tr>
+                        @for (c of row; track $index; let ci = $index) {
+                          @let rc = rich(c);
+                          <td [class]="'a-' + (b.columns[ci].align ?? 'left')" [attr.data-label]="b.columns[ci].label" [attr.data-tone]="rc?.tone ?? null" [class.b]="rc?.bold">
+                            @if (rc?.direction) {
+                              <svg class="r-dir" viewBox="0 0 8 7" aria-hidden="true"><polygon [attr.points]="arrowPoints(rc!.direction!)" /></svg>
+                            }
+                            {{ cellText(c) }}
+                            @if (rc?.sub) {
+                              <span class="sub">{{ rc!.sub }}</span>
+                            }
+                          </td>
+                        }
+                      </tr>
+                    } @empty {
+                      <tr>
+                        <td class="empty" [attr.colspan]="b.columns.length">{{ b.empty ?? "Nothing to show." }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                  @if (b.footer && b.rows.length > 0) {
+                    <tfoot>
+                      <tr>
+                        @for (c of b.footer; track $index; let ci = $index) {
+                          <td [class]="'a-' + (b.columns[ci].align ?? 'left')" [attr.data-label]="b.columns[ci].label">{{ cellText(c) }}</td>
+                        }
+                      </tr>
+                    </tfoot>
+                  }
+                </table>
+              </div>
+            }
+            @case ("insights") {
+              <ul class="r-insights">
+                @for (o of b.items; track o.id) {
+                  <li [attr.data-tone]="o.tone">
+                    @if (o.direction && o.direction !== "flat") {
+                      <svg class="r-mark r-dir" viewBox="0 0 8 7" aria-hidden="true"><polygon [attr.points]="arrowPoints(o.direction)" /></svg>
+                    } @else {
+                      <span class="r-mark r-dot" aria-hidden="true"></span>
+                    }
+                    <div>
+                      <p class="r-ins-title">{{ o.title }}</p>
+                      <p class="r-ins-detail">{{ o.detail }}</p>
+                    </div>
+                  </li>
+                } @empty {
+                  <li data-tone="unavailable"><span class="r-mark r-dot" aria-hidden="true"></span><div><p class="r-ins-title">Nothing to report here for this period.</p></div></li>
+                }
+              </ul>
+            }
+            @case ("cards") {
+              <div class="r-cards">
+                @for (c of b.items; track c.name) {
+                  <div class="r-cardtile">
+                    <p class="r-ct-name">{{ c.name }}</p>
+                    @if (c.status) {
+                      <p class="r-ct-status">{{ c.status }}</p>
+                    }
+                    <dl class="r-ct-metrics">
+                      @for (m of c.metrics; track m.label) {
+                        <div><dt>{{ m.label }}</dt><dd [attr.data-tone]="m.tone ?? null">{{ m.value }}</dd></div>
+                      }
+                    </dl>
+                    @if (c.utilization.chart) {
+                      <img class="r-ct-meter" [src]="svgUrl(c.utilization.chart.svg)" alt="" />
+                    }
+                    <p class="r-ct-util" [class.over]="c.utilization.over">{{ c.utilization.text }}</p>
+                    <p class="r-ct-activity">
+                      @for (a of c.activity; track a.label) {
+                        <span><span class="lbl">{{ a.label }}</span> {{ a.value }}</span>
+                      }
+                    </p>
+                    <p class="r-ct-compare">{{ c.comparison }}</p>
+                  </div>
+                }
+              </div>
+            }
+            @case ("ledger") {
+              <h3 class="r-h3" id="statement-list">All transactions</h3>
+              <p class="r-ledger-range">
+                Showing {{ ledgerRange().from }}–{{ ledgerRange().to }} of {{ ledgerRange().total }} rows here. The PDF contains every transaction.
+              </p>
+              <div class="r-ledger" role="table" aria-label="Transactions">
+                <div class="l-head" role="row">
+                  <span role="columnheader">#</span>
+                  <span role="columnheader">Date &amp; time</span>
+                  <span role="columnheader">Transaction details</span>
+                  <span role="columnheader">Type &amp; method</span>
+                  <span role="columnheader" class="a-right">Amount</span>
+                </div>
+                @for (item of ledgerSlice(); track item.row.id + $index) {
+                  @let r = item.row;
+                  <div class="l-row" role="row" [class.cont]="r.continuation" [class.alt]="item.alt">
+                    <span class="l-serial" role="cell">{{ r.serial }}</span>
+                    <span class="l-when" role="cell">
+                      @if (r.continuation) {
+                        <span class="sub">continued</span>
+                      } @else {
+                        {{ r.dateText }}<span class="sub">{{ r.timeText }}</span>
+                      }
+                    </span>
+                    <span class="l-what" role="cell">
+                      @if (!r.continuation || r.description) {
+                        <span class="desc" [class.missing]="!r.hasDescription">{{ r.description }}</span>
+                      }
+                      @for (line of lines(r.details); track $index) {
+                        <span class="detail">
+                          @for (d of line; track $index; let di = $index) {
+                            @if (di > 0) {<span class="sep"> · </span>}<b>{{ d.label }}:</b>
+                            <span [class]="'v ' + (d.emphasis ?? '')">{{ d.value }}</span>
+                          }
+                        </span>
+                      }
+                    </span>
+                    <span class="l-type" role="cell">
+                      @if (!r.continuation) {
+                        <span class="kind" [attr.data-kind]="r.kind">{{ r.kindLabel }}</span>
+                        <span class="sub">{{ r.method }}</span>
+                        @if (r.card) {
+                          <span class="sub">Card: {{ r.card }}</span>
+                        }
+                      }
+                    </span>
+                    <span class="l-amount" role="cell">
+                      @if (!r.continuation) {
+                        <span class="kind amt" [attr.data-kind]="r.kind">{{ r.amountText }}</span>
+                        <span class="sub">{{ r.effect }}</span>
+                      }
+                    </span>
+                  </div>
+                }
+              </div>
+              @if (ledgerPages() > 1) {
+                <nav class="r-pager" aria-label="Statement pages">
+                  <button type="button" (click)="setLedgerPage(ledgerPage() - 1)" [disabled]="ledgerPage() === 0">Previous</button>
+                  <span>Page {{ ledgerPage() + 1 }} of {{ ledgerPages() }}</span>
+                  <button type="button" (click)="setLedgerPage(ledgerPage() + 1)" [disabled]="ledgerPage() >= ledgerPages() - 1">Next</button>
+                </nav>
+              }
+            }
+          }
+        }
+      </section>
+    }
+
+    <footer class="r-end">
+      <p>End of report · Every figure comes from transactions recorded in LifeOS.</p>
+      <button type="button" class="r-download" (click)="download()" [disabled]="busy() !== null">
+        @if (busy() === "pdf") { Creating PDF… } @else { Download PDF }
+      </button>
+    </footer>
+  </article>
+}

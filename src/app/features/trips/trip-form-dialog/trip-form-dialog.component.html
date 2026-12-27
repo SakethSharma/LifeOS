@@ -109,10 +109,28 @@
 
         <fieldset class="group">
           <legend class="section-label">Roadmap / itinerary (optional)</legend>
+          <p class="hint">
+            Stop dates must be {{ itineraryBounds().max ? "between " + formatDate(itineraryBounds().min) + " and " + formatDate(itineraryBounds().max) : "on or after " + formatDate(itineraryBounds().min) }}.
+            To plan outside these dates, change the trip's start or end date first.
+          </p>
+          @if (outOfRangeStops().length) {
+            <div class="notice notice-warning" role="alert">
+              <strong>{{ outOfRangeStops().length === 1 ? "1 stop is" : outOfRangeStops().length + " stops are" }} outside the trip dates.</strong>
+              They are kept. Pick a new date for each, clear its date, or change the trip dates before saving.
+              <ul class="oor-list">
+                @for (stop of outOfRangeStops(); track stop.id) {
+                  <li>
+                    {{ stopLabel(stop) }}
+                    <button type="button" class="btn btn-ghost btn-sm" (click)="clearStopDate(stop.id)">Clear date</button>
+                  </li>
+                }
+              </ul>
+            </div>
+          }
           @for (item of roadmap(); track item.id; let i = $index) {
             <div class="row-editor">
               <div class="row-fields">
-                <app-date-field [value]="item.date ?? ''" (valueChange)="updateRoadmap(item.id, { date: $event })" [ariaLabel]="'Day of stop ' + (i + 1)" />
+                <app-date-field [value]="item.date ?? ''" [min]="itineraryBounds().min" [max]="itineraryBounds().max" (valueChange)="updateRoadmap(item.id, { date: $event })" [ariaLabel]="'Day of stop ' + (i + 1)" />
                 <input class="form-control" [name]="'rm-title-' + item.id" placeholder="Stop or plan, e.g. Fort Aguada" [ngModel]="item.title" (ngModelChange)="updateRoadmap(item.id, { title: $event })" [attr.aria-label]="'Stop ' + (i + 1) + ' title'" />
                 <input class="form-control" [name]="'rm-notes-' + item.id" placeholder="Notes (optional)" [ngModel]="item.notes ?? ''" (ngModelChange)="updateRoadmap(item.id, { notes: $event })" [attr.aria-label]="'Stop ' + (i + 1) + ' notes'" />
               </div>

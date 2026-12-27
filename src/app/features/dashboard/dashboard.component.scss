@@ -202,6 +202,11 @@
   color: var(--text-primary);
 }
 
+.status-badge.is-upcoming {
+  background: var(--primary-light);
+  color: var(--text-primary);
+}
+
 .range-select {
   width: 100%;
   max-width: 240px;
@@ -222,6 +227,12 @@
 .stat-value {
   font-size: 1.5rem;
   font-weight: 700;
+}
+
+.stat-sub {
+  margin-top: 0.25rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
 }
 
 .tx-list {
@@ -327,4 +338,114 @@
   .tx-amount {
     white-space: nowrap;
   }
+}
+
+/* ---- Credit card finance ---- */
+
+/* Card spending wears the validated categorical slot used for cards on trip pages. */
+:host {
+  --pay-card: #00b894;
+}
+
+:host-context([data-theme="dark"]) {
+  --pay-card: #00a888;
+}
+
+.cc-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+  margin: 0 0 1.25rem;
+}
+
+.cc-stat {
+  padding: 0.75rem 0.875rem;
+  border-radius: 10px;
+  background: var(--surface-2);
+
+  dt {
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+  }
+
+  dd {
+    margin: 0.2rem 0 0;
+    font-size: 1.125rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.cc-heading {
+  margin: 1.25rem 0 0.625rem;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.cc-sub {
+  margin-top: 0;
+}
+
+.cc-cards {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cc-card {
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.cc-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.cc-card-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.cc-card-out {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-muted {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.cc-meter {
+  height: 8px;
+  margin-bottom: 0.4rem;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.cc-meter-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--pay-card);
+
+  &.is-over {
+    background: var(--expense);
+  }
+}
+
+.cc-card-meta {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }

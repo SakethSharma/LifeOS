@@ -96,7 +96,7 @@ test('receipt: model shows what was recorded, and trip notes only with a trip', 
   assert.ok(m.rows.some((r) => r.label === 'Trip' && r.value === 'Goa'));
   assert.ok(m.rows.some((r) => r.label === 'Cash breakdown' && r.value.includes('× 2')));
   assert.ok(m.rows.some((r) => r.label.startsWith('Merchant') && r.value === 'Not recorded'));
-  assert.deepEqual(m.notes.map((n) => n.label), ['Notes', 'Trip memory']);
+  assert.deepEqual(m.notes.map((n) => n.label), ['Description', 'Notes', 'Trip memory']);
   assert.ok(!buildReceiptModel(t, null, '₹').notes.some((n) => n.label === 'Trip memory'));
 });
 

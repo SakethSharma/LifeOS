@@ -8,12 +8,13 @@ import { ExportImportService } from "../../core/services/export-import.service";
 import { SUPPORTED_CURRENCIES } from "../../core/models/settings.model";
 import { AI_CONNECT_FRAGMENT, providerLabel } from "../../core/ai/ai-provider-guides";
 import { ConfirmDialogComponent } from "../../shared/components/confirm-dialog/confirm-dialog.component";
+import { CreditCardsComponent } from "./credit-cards/credit-cards.component";
+import { CreditCardService } from "../../core/services/credit-card.service";
 
-import { SmsImportCardComponent } from '../sms-import/components/sms-import-card/sms-import-card.component';
 @Component({
   selector: "app-settings",
   standalone: true,
-  imports: [RouterLink, ConfirmDialogComponent, SmsImportCardComponent],
+  imports: [RouterLink, ConfirmDialogComponent, CreditCardsComponent],
   templateUrl: "./settings.component.html",
   styleUrl: "./settings.component.scss",
 })
@@ -23,6 +24,7 @@ export class SettingsComponent {
   private transactions = inject(TransactionService);
   private trips = inject(TripService);
   private data = inject(ExportImportService);
+  private creditCards = inject(CreditCardService);
 
   readonly aiConnectFragment = AI_CONNECT_FRAGMENT;
   readonly currencies = SUPPORTED_CURRENCIES;
@@ -30,6 +32,7 @@ export class SettingsComponent {
   currency = computed(() => this.settings.settings()?.currency ?? "INR");
   transactionCount = computed(() => this.transactions.transactions().length);
   tripCount = computed(() => this.trips.trips().length);
+  cardCount = computed(() => this.creditCards.cards().length);
 
   busy = signal(false);
   status = signal<{ text: string; tone: "ok" | "error" } | null>(null);
@@ -81,13 +84,13 @@ export class SettingsComponent {
 
     await this.run(async () => {
       const r = await this.data.restore(file);
-      return `Restored ${r.transactions} transaction(s)` + (r.trips ? ` and ${r.trips} trip(s)` : "") + ". Records with the same ID were replaced; nothing else was removed.";
+      return `Restored ${r.transactions} transaction(s)` + (r.trips ? `, ${r.trips} trip(s)` : "") + (r.creditCards ? `, ${r.creditCards} credit card(s)` : "") + ". Records with the same ID were replaced; nothing else was removed.";
     });
   }
 
   async deleteAll(): Promise<void> {
     this.confirmingDelete.set(false);
-    await this.run(() => this.data.deleteAllData(), "All transactions and trips were deleted.");
+    await this.run(() => this.data.deleteAllData(), "All transactions, trips and credit cards were deleted.");
   }
 
   private async run(action: () => Promise<unknown>, success?: string): Promise<void> {

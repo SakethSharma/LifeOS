@@ -1,16 +1,14 @@
+/* Date and Time share one row at every width (add and edit use this dialog).
+   Date gets the larger share; both may shrink, so nothing overflows. */
 .datetime-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.75rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 0 0.625rem;
+  align-items: start;
 }
 
-.date-group {
-  flex: 1 1 10.5rem;
-  min-width: 0;
-}
-
+.date-group,
 .time-group {
-  flex: 0 0 8.5rem;
   min-width: 0;
 }
 
@@ -73,7 +71,8 @@
   accent-color: var(--primary);
 }
 
-.trip-box {
+.trip-box,
+.card-box {
   margin: 0.25rem 0 0.5rem;
   padding: 0.75rem 0.875rem 0.25rem;
   border: 1px solid var(--border);
@@ -101,4 +100,16 @@
 
 .trip-field {
   margin-bottom: 0.75rem;
+}
+
+.card-box {
+  margin-bottom: 1rem;
+
+  .form-group {
+    margin-bottom: 0.75rem;
+  }
+
+  app-select {
+    margin-bottom: 0;
+  }
 }

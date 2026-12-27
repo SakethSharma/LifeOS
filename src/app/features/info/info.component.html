@@ -54,19 +54,13 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
           </span>
           <div>
-            <h3>SMS are read only if you turn it on</h3>
+            <h3>LifeOS doesn't read your SMS</h3>
             <p>
-              The website and the standard Android app never read SMS. The
-              Android version with SMS Transaction Import reads your SMS inbox
-              only after you agree to its explanation and allow Android's SMS
-              permission. That permission covers all your SMS; LifeOS checks
-              them on this phone and keeps only transaction details (amount,
-              date and time, mode, bank, payee or sender, last 4 digits,
-              reference) — never the message text. Nothing from your SMS is
-              sent to any server, AI provider, advertiser or analytics. Turn it
-              off or delete imported transactions in Settings → SMS
-              Transaction Import. Files you attach are chosen by you through
-              your device's file picker.
+              This version of LifeOS, on the web and on Android, never reads
+              SMS and never asks for SMS permission. Transactions you imported
+              from SMS in an earlier version stay in your data; you can edit or
+              delete them like any other transaction. Files you attach are
+              chosen by you through your device's file picker.
             </p>
           </div>
         </li>
@@ -253,7 +247,7 @@
                 <dt>AI works on the computer but not in the Android app</dt>
                 <dd>
                   The app can't use the website's address: it needs the API-only LifeOS AI site and your access code.
-                  Open Backend access above, enter the address (for example <code>lifeos-api.netlify.app</code>) and the
+                  Open Backend access above, enter the address (for example <code>your-api-site.netlify.app</code>) and the
                   access code, then tap Check connection — it names the exact step that fails (address, DNS, certificate,
                   password-protected site, server setup, access code or provider key).
                 </dd>

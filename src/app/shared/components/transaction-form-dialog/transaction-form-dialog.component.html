@@ -71,28 +71,33 @@
           <p class="field-hint">{{ hint }}</p>
         }
 
-        <div class="form-group">
-          <span class="form-label">Category *</span>
-          <app-select
-            [options]="categoryOptions()"
-            [value]="category()"
-            (valueChange)="category.set($event)"
-            placeholder="Select category"
-            ariaLabel="Category"
-          />
-          @if (errors()["category"]; as e) {
-            <div class="form-error">{{ e }}</div>
-          }
-        </div>
+        @if (!isBillPayment()) {
+          <div class="form-group">
+            <span class="form-label">Category *</span>
+            <app-select
+              [options]="categoryOptions()"
+              [value]="category()"
+              (valueChange)="category.set($event)"
+              placeholder="Select category"
+              ariaLabel="Category"
+            />
+            @if (errors()["category"]; as e) {
+              <div class="form-error">{{ e }}</div>
+            }
+            @if (cardBillCategoryHint()) {
+              <p class="field-hint">Paying a credit card bill? Choose Payment Method → Credit Card → Paying Credit Card Bill, so it lowers that card's outstanding and isn't counted as an expense. As it is, this is an ordinary expense.</p>
+            }
+          </div>
+        }
 
         <div class="form-group">
-          <label class="form-label" for="tx-description">Description *</label>
+          <label class="form-label" for="tx-description">Description {{ isBillPayment() ? "" : "*" }}</label>
           <textarea
             id="tx-description"
             class="form-control description-input"
             rows="1"
             name="description"
-            placeholder="e.g. Grocery shopping"
+            [placeholder]="isBillPayment() ? 'Optional: defaults to the card bill payment' : 'e.g. Grocery shopping'"
             [ngModel]="description()"
             (ngModelChange)="description.set($event)"
           ></textarea>
@@ -107,7 +112,7 @@
             <app-select
               [options]="paymentOptions"
               [value]="paymentMethod()"
-              (valueChange)="paymentMethod.set($event)"
+              (valueChange)="choosePaymentMethod($event)"
               ariaLabel="Payment method"
             />
           </div>
@@ -126,6 +131,66 @@
             />
           </div>
         </div>
+
+        @if (isCardMethod()) {
+          <fieldset class="card-box">
+            <legend class="form-label">Credit card</legend>
+
+            <div class="form-group">
+              <span class="form-label" id="tx-card-action-label">What are you doing?{{ legacyCardRecord() ? "" : " *" }}</span>
+              <app-select
+                [options]="cardActionOptions"
+                [value]="cardAction()"
+                (valueChange)="chooseCardAction($event)"
+                [placeholder]="legacyCardRecord() ? 'Keep as before (ordinary expense)' : 'Choose…'"
+                ariaLabel="What are you doing with the credit card"
+              />
+              @if (errors()["cardAction"]; as e) {
+                <div class="form-error">{{ e }}</div>
+              }
+            </div>
+
+            @if (activeCardAction(); as action) {
+              <div class="form-group">
+                <span class="form-label">{{ action === "bill_payment" ? "Card being paid" : action === "refund" ? "Card credited" : "Which credit card?" }} *</span>
+                @if (hasCards()) {
+                  <app-select
+                    [options]="cardOptions()"
+                    [value]="cardId()"
+                    (valueChange)="cardId.set($event)"
+                    placeholder="Choose a card"
+                    ariaLabel="Credit card"
+                  />
+                } @else {
+                  <p class="field-hint">No cards yet. <a routerLink="/settings" fragment="credit-cards" (click)="close()">Add your card in Settings → Credit Cards</a> (name and limit), then record this.</p>
+                }
+                @if (errors()["cardId"]; as e) {
+                  <div class="form-error">{{ e }}</div>
+                }
+              </div>
+
+              @if (action === "bill_payment") {
+                <div class="form-group">
+                  <span class="form-label">Paid from *</span>
+                  <app-select
+                    [options]="billSourceOptions"
+                    [value]="billSource()"
+                    (valueChange)="billSource.set($event)"
+                    placeholder="Bank, UPI or cash"
+                    ariaLabel="Paid from"
+                  />
+                  @if (errors()["billSource"]; as e) {
+                    <div class="form-error">{{ e }}</div>
+                  }
+                </div>
+              }
+            }
+
+            @if (cardHint(); as hint) {
+              <p class="field-hint" id="tx-card-hint">{{ hint }}</p>
+            }
+          </fieldset>
+        }
 
         @if (isCash()) {
           <div class="form-group">
@@ -248,3 +313,19 @@
     </form>
   </div>
 </div>
+
+<app-confirm-dialog
+  [open]="!!excessPayment()"
+  [title]="excessPayment()?.title ?? ''"
+  [message]="excessPayment()?.message ?? ''"
+  confirmText="Save Anyway"
+  cancelText="Change Amount"
+  (confirmed)="confirmExcess()"
+  (cancelled)="cancelExcess()"
+/>
+
+@if (tripMismatch(); as mismatch) {
+  @if (selectedTrip(); as mismatchTrip) {
+    <app-trip-date-mismatch-dialog [trip]="mismatchTrip" [items]="[mismatch]" [busy]="saving()" (confirmed)="confirmTripMismatch()" (cancelled)="cancelTripMismatch()" />
+  }
+}

@@ -12,7 +12,8 @@ import type { DenominationCount, Transaction } from '../../../core/models/transa
 import type { AiErrorAction, AiErrorView } from '../../../core/ai/ai-errors';
 import { describeAiError, toAiErrorCode } from '../../../core/ai/ai-errors';
 import { AI_CONNECT_FRAGMENT, AI_SETUP_ROUTE } from '../../../core/ai/ai-provider-guides';
-import { formatTripDate, tripInterval, validateTransfer } from '../../../core/utilities/trip.util';
+import { TRIP_LIFECYCLE_LABELS, checkTripAssignment, formatTripDate, tripInterval, validateTransfer } from '../../../core/utilities/trip.util';
+import type { TripLifecycle } from '../../../core/utilities/trip.util';
 import { formatCurrency, formatDateDisplay, formatTime12, toDateString } from '../../../core/utilities/format.util';
 import { categoryColor } from '../../../core/utilities/category-colors';
 import { generateId } from '../../../core/repositories/transaction.repository';
@@ -26,6 +27,8 @@ import { TimeFieldComponent } from '../../../shared/components/time-field/time-f
 import { TransactionFormDialogComponent } from '../../../shared/components/transaction-form-dialog/transaction-form-dialog.component';
 import { CurrencyFormatPipe } from '../../../shared/pipes/currency-format.pipe';
 import { TripFormDialogComponent } from '../trip-form-dialog/trip-form-dialog.component';
+import { TripDateMismatchDialogComponent } from '../../../shared/components/trip-date-mismatch-dialog/trip-date-mismatch-dialog.component';
+import type { TripMismatchItem } from '../../../shared/components/trip-date-mismatch-dialog/trip-date-mismatch-dialog.component';
 import { BackButtonService } from '../../../core/services/back-button.service';
 
 type Confirm =
@@ -52,6 +55,7 @@ const ACCOUNT_LABEL: Record<TripAccount, string> = { cash: 'Cash', online: 'Onli
     TimeFieldComponent,
     TransactionFormDialogComponent,
     TripFormDialogComponent,
+    TripDateMismatchDialogComponent,
     CurrencyFormatPipe,
   ],
   templateUrl: './trip-detail.component.html',
@@ -74,6 +78,12 @@ export class TripDetailComponent {
   currencyCode = computed(() => this.settings.settings()?.currency ?? 'INR');
   loaded = this.tripService.loaded;
   trip = computed(() => this.tripService.get(this.id()));
+  /** Upcoming / active / completed, from the trip's dates (see tripLifecycle). */
+  phase = computed<TripLifecycle>(() => {
+    const trip = this.trip();
+    return trip ? this.tripService.lifecycle(trip) : 'active';
+  });
+  readonly lifecycleLabels = TRIP_LIFECYCLE_LABELS;
 
   readonly accountLabel = ACCOUNT_LABEL;
 
@@ -318,10 +328,49 @@ export class TripDetailComponent {
     });
   }
 
+  /** Selected transactions dated outside the trip, waiting for the user's confirmation. */
+  linkMismatch = signal<{ ids: string[]; items: TripMismatchItem[]; retime: Map<string, { date: string; time: string }> } | null>(null);
+
+  /**
+   * Links the selected transactions. Any dated outside the trip are not
+   * assigned until the user confirms moving them to the trip start.
+   */
   async linkSelectedTransactions(): Promise<void> {
+    const trip = this.trip();
     const ids = [...this.linkSelected()];
-    if (ids.length === 0) return;
-    if (await this.run(() => this.transactionService.setTrip(ids, this.id()), `${ids.length} transaction(s) added to this trip`)) {
+    if (!trip || ids.length === 0) return;
+    const byId = this.transactionService.byId();
+    const items: TripMismatchItem[] = [];
+    const retime = new Map<string, { date: string; time: string }>();
+    for (const id of ids) {
+      const tx = byId.get(id);
+      if (!tx) continue;
+      const check = checkTripAssignment(trip, tx);
+      if (check.mismatch) {
+        items.push({ description: tx.description, current: check.current, proposed: check.proposed });
+        retime.set(id, check.proposed);
+      }
+    }
+    if (items.length) {
+      this.linkMismatch.set({ ids, items, retime });
+      return;
+    }
+    if (await this.run(() => this.transactionService.setTrip(ids, trip.id), `${ids.length} transaction(s) added to this trip`)) {
+      this.closeLink();
+    }
+  }
+
+  /** "Continue and Assign": assign all selected, moving the out-of-range ones to the trip start. */
+  async confirmLinkMismatch(): Promise<void> {
+    const pending = this.linkMismatch();
+    if (!pending) return;
+    const moved = pending.retime.size;
+    const ok = await this.run(
+      () => this.transactionService.setTrip(pending.ids, this.id(), pending.retime),
+      `${pending.ids.length} transaction(s) added to this trip${moved ? ` (${moved} moved to the trip start)` : ''}`,
+    );
+    if (ok) {
+      this.linkMismatch.set(null);
       this.closeLink();
     }
   }

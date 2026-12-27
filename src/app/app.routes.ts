@@ -65,6 +65,13 @@ export const routes: Routes = [
       },
 
       {
+        path: "reports",
+        loadComponent: () =>
+          import("./features/reports/reports.component").then((m) => m.ReportsComponent),
+        title: "Financial Reports — LifeOS",
+      },
+
+      {
         path: "ai-insights",
         loadComponent: () =>
           import("./features/ai-insights/ai-insights.component").then(

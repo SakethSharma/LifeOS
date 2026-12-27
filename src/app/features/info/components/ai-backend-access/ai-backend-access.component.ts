@@ -1,6 +1,8 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { AiService } from '../../../../core/services/ai.service';
 import type { Diagnosis } from '../../../../core/ai/ai-diagnostics';
+import { aiReadiness } from '../../../../core/ai/ai-readiness';
+import { providerLabel } from '../../../../core/ai/ai-provider-guides';
 
 /**
  * Android app only: the LifeOS AI service address and the owner access code,
@@ -32,13 +34,26 @@ export class AiBackendAccessComponent {
     }
   });
 
-  editingUrl = signal(false);
-  urlInput = signal('');
-  urlMessage = signal<string | null>(null);
-
   checking = signal(false);
   diagnosis = signal<Diagnosis | null>(null);
   checkError = signal<string | null>(null);
+
+  /** The setup checklist at the top of the panel. */
+  readonly readiness = computed(() => {
+    const active = this.ai.activeProvider();
+    return aiReadiness({
+      addressHost: this.backendHost(),
+      addressFromBuild: this.backend().source === 'build',
+      accessCodeSaved: this.saved(),
+      providerConnected: this.ai.isConnected(),
+      providerLabel: active ? providerLabel(active) : null,
+      lastCheck: this.diagnosis(),
+    });
+  });
+
+  editingUrl = signal(false);
+  urlInput = signal('');
+  urlMessage = signal<string | null>(null);
 
   startUrlEdit(): void {
     this.urlInput.set(this.backend().source === 'device' ? (this.backend().baseUrl ?? '') : '');
@@ -54,11 +69,13 @@ export class AiBackendAccessComponent {
   saveUrl(): void {
     const saved = this.ai.saveBackendUrl(this.urlInput());
     if (!saved) {
-      this.urlMessage.set('Enter an https:// address with no path, for example lifeos-api.netlify.app.');
+      this.urlMessage.set('Enter an https:// address with no path, for example your-api-site.netlify.app.');
       return;
     }
     this.editingUrl.set(false);
     this.diagnosis.set(null);
+    // With both pieces in place, check straight away instead of waiting for the first AI request.
+    if (this.saved()) void this.check();
   }
 
   cancelUrl(): void {
@@ -118,6 +135,8 @@ export class AiBackendAccessComponent {
 
     this.reset();
     this.justSaved.set(true);
+    this.diagnosis.set(null);
+    if (this.backendHost()) void this.check();
   }
 
   cancel(): void {

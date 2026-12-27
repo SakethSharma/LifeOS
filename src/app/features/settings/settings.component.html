@@ -3,7 +3,7 @@
     <div>
       <span class="eyebrow">Application Preferences</span>
       <h1>Settings</h1>
-      <p>Currency, AI and your data.</p>
+      <p>Currency, credit cards, AI and your data.</p>
     </div>
   </header>
 
@@ -35,6 +35,21 @@
       </div>
     </section>
 
+    <section class="settings-card" id="credit-cards" aria-labelledby="cc-title">
+      <div class="section-heading">
+        <div class="section-icon" aria-hidden="true">▭</div>
+        <div>
+          <h2 id="cc-title">Credit Cards</h2>
+          <p>
+            Register each card with its credit limit. Outstanding and available credit are worked out from the card
+            transactions you record in LifeOS, not live data from your bank or card provider.
+          </p>
+        </div>
+      </div>
+
+      <app-credit-cards />
+    </section>
+
     <section class="settings-card">
       <div class="section-heading">
         <div class="section-icon" aria-hidden="true">✦</div>
@@ -62,17 +77,6 @@
       </div>
     </section>
 
-    <section class="settings-card" id="sms-import">
-      <div class="section-heading">
-        <div class="section-icon" aria-hidden="true">✉</div>
-        <div>
-          <h2>SMS Transaction Import</h2>
-          <p>Add bank, UPI and card transactions from your SMS automatically, on this phone only.</p>
-        </div>
-      </div>
-      <app-sms-import-card />
-    </section>
-
     <section class="settings-card">
       <div class="section-heading">
         <div class="section-icon" aria-hidden="true">⌑</div>
@@ -85,7 +89,7 @@
       <div class="setting-row">
         <div>
           <h3>Back up</h3>
-          <p>A complete copy (transactions, trips, balances) you can restore later or on another device.</p>
+          <p>A complete copy (transactions, trips, balances, credit cards) you can restore later or on another device.</p>
         </div>
         <button type="button" class="btn btn-secondary" (click)="exportBackup()">Download Backup</button>
       </div>
@@ -112,9 +116,9 @@
       <div class="setting-row danger-row">
         <div>
           <h3>Delete all data</h3>
-          <p>Permanently deletes every transaction, trip and saved AI analysis on this device. Settings and AI connections stay.</p>
+          <p>Permanently deletes every transaction, trip, credit card and saved AI analysis on this device. Settings and AI connections stay.</p>
         </div>
-        <button type="button" class="btn btn-danger" [disabled]="busy() || (transactionCount() === 0 && tripCount() === 0)" (click)="confirmingDelete.set(true)">Delete All</button>
+        <button type="button" class="btn btn-danger" [disabled]="busy() || (transactionCount() === 0 && tripCount() === 0 && cardCount() === 0)" (click)="confirmingDelete.set(true)">Delete All</button>
       </div>
     </section>
   </div>
@@ -123,7 +127,7 @@
 <app-confirm-dialog
   [open]="confirmingDelete()"
   title="Delete all data?"
-  [message]="'This permanently deletes ' + transactionCount() + ' transaction(s) and ' + tripCount() + ' trip(s) from this device. Download a backup first if you may need them.'"
+  [message]="'This permanently deletes ' + transactionCount() + ' transaction(s), ' + tripCount() + ' trip(s) and ' + cardCount() + ' credit card(s) from this device. Download a backup first if you may need them.'"
   confirmText="Delete Everything"
   [danger]="true"
   (confirmed)="deleteAll()"

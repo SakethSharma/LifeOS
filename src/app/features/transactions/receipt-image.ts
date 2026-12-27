@@ -87,7 +87,7 @@ export async function renderReceiptPng(model: ReceiptModel, generatedAt: Date): 
     text(model.amountText, WIDTH / 2, y, model.isIncome ? COLORS.income : COLORS.expense, 'center');
     y += 38;
     font(600, 20);
-    for (const line of wrapText(model.description, contentWidth, (s) => ctx.measureText(s).width)) {
+    for (const line of wrapText(model.headline, contentWidth, (s) => ctx.measureText(s).width)) {
       text(line, WIDTH / 2, y, COLORS.text, 'center');
       y += 28;
     }

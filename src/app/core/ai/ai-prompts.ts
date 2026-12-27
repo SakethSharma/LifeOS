@@ -70,6 +70,8 @@ const ANALYSIS_SYSTEM = `You are the analysis step of LifeOS, a personal finance
 
 const MONTHLY_ANALYSIS_INSTRUCTIONS = `Analyse the month described in <lifeos_data> (totals, categories, comparison with the previous month, the largest expenses and spending by weekday). Write short, specific observations a person can act on, using the currency symbol given.
 
+"expenses" and the categories are ordinary bank/UPI/cash spending. When "creditCard" is present it holds credit card purchases, card bill payments and refunds for the month, kept separate: you may comment on card spending, but never add it to expenses, and never treat a card bill payment as spending (it pays for purchases already made).
+
 Return exactly this JSON shape:
 {
   "observations": [string],   // 2-5 points on overall spending and category patterns, each naming a category or figure from the data

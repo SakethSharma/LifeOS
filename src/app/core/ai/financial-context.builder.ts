@@ -1,6 +1,8 @@
 import type { Transaction } from '../models/transaction.model';
+import type { CreditCard } from '../models/credit-card.model';
 import type { AiFinancialContext } from './ai-contract';
 import { aggregateByCategory, calculateSummary } from '../utilities/analytics.util';
+import { cardPeriodTotals, creditCardAccounts, isCardPurchase, isOrdinaryExpense, isOrdinaryIncome, totalOutstanding } from '../utilities/credit-card.util';
 import { isInRange } from '../utilities/date.util';
 import { toDateString } from '../utilities/format.util';
 
@@ -29,6 +31,8 @@ export interface FinancialContextInput {
   currencySymbol: string;
   now: Date;
   salaryTax?: SalaryTaxFacts | null;
+  /** Registered credit cards (Settings → Credit Cards). */
+  creditCards?: readonly CreditCard[];
 }
 
 const TOP_CATEGORIES = 6;
@@ -41,7 +45,10 @@ const TREND_MONTHS = 6;
  * Privacy by construction: only amounts, categories, dates and counts leave
  * the device. Transaction descriptions, notes, payment methods and ids are
  * never included — they are free text that can hold names, account or card
- * numbers, or UPI ids.
+ * numbers, or UPI ids. Credit cards are numbered ("Card 1"), never named.
+ *
+ * Ordinary finance (bank, UPI, cash) and credit card finance are reported
+ * separately, from the same accounting rules as the rest of LifeOS.
  */
 export function buildFinancialContext(input: FinancialContextInput): AiFinancialContext {
   const { transactions, now } = input;
@@ -56,7 +63,10 @@ export function buildFinancialContext(input: FinancialContextInput): AiFinancial
   const context: AiFinancialContext = {
     generatedOn: toDateString(today),
     currency: { code: input.currencyCode, symbol: input.currencySymbol },
-    amountsNote: 'All amounts are totals computed by LifeOS. "savings" means income minus expenses for that period.',
+    amountsNote:
+      'All amounts are totals computed by LifeOS. "income" and "expenses" are ordinary money in and out of bank accounts and cash only. ' +
+      'Credit card purchases are reported separately under creditCard (they are not in "expenses" and do not reduce the bank/cash balance until the card bill is paid). ' +
+      '"savings" is net cash flow: income minus expenses minus card bills paid. Card bill payments are never spending.',
     recordedTransactions: transactions.length,
   };
 
@@ -80,6 +90,27 @@ export function buildFinancialContext(input: FinancialContextInput): AiFinancial
       .map((t) => ({ date: t.date, category: t.category, amount: round(t.amount) }));
   }
 
+  const cards = creditCardAccounts(input.creditCards ?? [], transactions);
+  if (cards.cards.length || cards.unassigned.length) {
+    context['creditCards'] = {
+      note: 'Figures come from card transactions recorded in LifeOS, not from the bank. Outstanding = purchases − repayments − refunds; available credit = limit − outstanding.',
+      totalOutstanding: round(totalOutstanding(cards)),
+      cards: [...cards.cards, ...cards.unassigned].map((a, i) => ({
+        card: `Card ${i + 1}`,
+        registered: !!a.card,
+        archived: a.archived,
+        creditLimit: a.creditLimit,
+        purchases: round(a.purchases),
+        repayments: round(a.repayments),
+        refunds: round(a.refunds),
+        outstanding: round(a.outstanding),
+        availableCredit: a.availableCredit,
+        utilizationPercent: a.utilizationPct,
+        overLimitBy: a.overLimit || null,
+      })),
+    };
+  }
+
   context['salaryTax'] = input.salaryTax
     ? { source: 'LifeOS salary & tax calculator (deterministic)', ...roundAll(input.salaryTax) }
     : { available: false, note: 'The user has not run the LifeOS salary & tax calculator this session.' };
@@ -101,8 +132,9 @@ function periodFacts(transactions: Transaction[], start: Date, end: Date, covera
     savings: round(summary.netBalance),
     savingsRatePercent: summary.totalIncome > 0 ? round((summary.netBalance / summary.totalIncome) * 100) : null,
     transactionCount: summary.transactionCount,
-    topExpenseCategories: categoryFacts(inPeriod.filter((t) => t.type === 'expense')),
-    incomeBySource: aggregateByCategory(inPeriod.filter((t) => t.type === 'income'))
+    topExpenseCategories: categoryFacts(inPeriod.filter(isOrdinaryExpense)),
+    ...cardFacts(inPeriod),
+    incomeBySource: aggregateByCategory(inPeriod.filter(isOrdinaryIncome))
       .slice(0, 4)
       .map((c) => ({ source: c.category, amount: round(c.amount) })),
   };
@@ -121,10 +153,25 @@ function monthlyTrend(transactions: Transaction[], today: Date): Record<string, 
       income: round(summary.totalIncome),
       expenses: round(summary.totalExpenses),
       savings: round(summary.netBalance),
+      ...cardFacts(inRange(transactions, start, end)),
     });
   }
 
   return months;
+}
+
+/** Credit card activity in a period, only when there was any (kept apart from income and expenses). */
+function cardFacts(transactions: Transaction[]): Record<string, unknown> {
+  const card = cardPeriodTotals(transactions);
+  if (!card.purchases && !card.repayments && !card.refunds) return {};
+  return {
+    creditCard: {
+      purchases: round(card.purchases),
+      billPayments: round(card.repayments),
+      refunds: round(card.refunds),
+      topPurchaseCategories: categoryFacts(transactions.filter(isCardPurchase)),
+    },
+  };
 }
 
 function categoryFacts(expenses: Transaction[]): Record<string, unknown>[] {
@@ -139,7 +186,10 @@ function categoryFacts(expenses: Transaction[]): Record<string, unknown>[] {
 }
 
 function inRange(transactions: Transaction[], start: Date, end: Date, type?: 'income' | 'expense'): Transaction[] {
-  return transactions.filter((t) => (!type || t.type === type) && isInRange(t.date, start, end));
+  // "expense" and "income" mean ordinary (bank/UPI/cash); card entries are reported separately.
+  return transactions.filter(
+    (t) => (!type || (type === 'expense' ? isOrdinaryExpense(t) : isOrdinaryIncome(t))) && isInRange(t.date, start, end),
+  );
 }
 
 function startOfDay(date: Date): Date {

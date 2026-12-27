@@ -64,27 +64,66 @@ jobs:
       - name: Grant Gradle execute permission
         run: chmod +x android/gradlew
 
-      # Two flavors (see android/app/build.gradle):
-      #  - standard: no SMS permission; installs anywhere.
-      #  - smsImport: adds on-device SMS transaction import (READ_SMS). Restricted
-      #    permission: Google Play needs an approved Permissions Declaration, and
-      #    Android / Play Protect may restrict it when sideloaded.
-      - name: Build debug APKs
+      # The active release is the standard flavor (android/app/build.gradle):
+      # LifeOS-standard-*.apk, no SMS permission, installs anywhere.
+      # SMS import is postponed (docs/sms-import-postponed.md): the smsImport
+      # flavor (READ_SMS) is kept in the project but is not built or published.
+      - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleStandardDebug assembleSmsImportDebug --no-daemon
+        run: ./gradlew assembleStandardDebug --no-daemon
+
+      - name: Check the APK requests no SMS permission
+        run: |
+          MANIFEST=android/app/build/intermediates/merged_manifests/standardDebug/processStandardDebugManifest/AndroidManifest.xml
+          if [ ! -f "$MANIFEST" ]; then MANIFEST=$(find android/app/build/intermediates -path '*standardDebug*' -name AndroidManifest.xml | head -n 1); fi
+          echo "Merged manifest: $MANIFEST"
+          if grep -Eq 'android\.permission\.(READ|RECEIVE|SEND)_SMS' "$MANIFEST"; then
+            echo "::error::The standard APK must not request SMS permissions."
+            exit 1
+          fi
+
+      - name: Show APK checksum
+        run: sha256sum android/app/build/outputs/apk/standard/debug/*.apk
 
       - name: Upload standard APK
         uses: actions/upload-artifact@v4
         with:
-          name: lifeos-debug-apk
-          path: android/app/build/outputs/apk/standard/debug/app-standard-debug.apk
+          name: LifeOS-standard-debug-apk
+          path: android/app/build/outputs/apk/standard/debug/LifeOS-standard-debug.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload SMS-import APK
+      # Optional: release APKs signed with YOUR long-lived key, so every build
+      # can update the installed app (debug keys change on every CI run).
+      # Add repository secrets LIFEOS_KEYSTORE_BASE64 (base64 of the .jks),
+      # LIFEOS_KEYSTORE_PASSWORD, LIFEOS_KEY_ALIAS, LIFEOS_KEY_PASSWORD.
+      # Skipped when they are not set. The key never enters the APK or artifacts.
+      - name: Build signed release APK
+        id: release
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LIFEOS_KEYSTORE_BASE64 }}
+          LIFEOS_KEYSTORE_PASSWORD: ${{ secrets.LIFEOS_KEYSTORE_PASSWORD }}
+          LIFEOS_KEY_ALIAS: ${{ secrets.LIFEOS_KEY_ALIAS }}
+          LIFEOS_KEY_PASSWORD: ${{ secrets.LIFEOS_KEY_PASSWORD }}
+        working-directory: android
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "No signing key secrets: skipping release APKs."
+            echo "built=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          KEYSTORE_FILE="$RUNNER_TEMP/lifeos-release.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          LIFEOS_KEYSTORE_FILE="$KEYSTORE_FILE" ./gradlew assembleStandardRelease --no-daemon
+          rm -f "$KEYSTORE_FILE"
+          sha256sum app/build/outputs/apk/standard/release/*.apk
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed release APK
+        if: steps.release.outputs.built == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: lifeos-sms-debug-apk
-          path: android/app/build/outputs/apk/smsImport/debug/app-smsImport-debug.apk
+          name: LifeOS-standard-release-apk
+          path: android/app/build/outputs/apk/standard/release/LifeOS-standard-release.apk
           if-no-files-found: error
           retention-days: 30

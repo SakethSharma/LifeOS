@@ -10,6 +10,8 @@ import type {
 } from '../models/analytics.model';
 import { getMonthKey, getMonthLabel, getDayLabel, isInRange, getPreviousDateRange } from './date.util';
 import { formatCurrency, toDateString } from './format.util';
+import { balanceEffectMinor, isCardBillPayment, isCardPurchase, isCardRefund, isOrdinaryExpense, isOrdinaryIncome } from './credit-card.util';
+import { fromMinor, toMinor } from './money.util';
 
 /** Newest first: by date, then time of day, then creation time. */
 export function sortRecentFirst(transactions: Transaction[]): Transaction[] {
@@ -53,7 +55,7 @@ export function buildSpendingInsight(transactions: Transaction[], symbol: string
     );
   }
 
-  const [top] = aggregateByCategory(filterByType(transactions, 'expense'));
+  const [top] = aggregateByCategory(filterOrdinaryExpenses(transactions));
 
   if (top) {
     const share = Number(top.percentage.toFixed(1));
@@ -73,30 +75,50 @@ export function filterByType(transactions: Transaction[], type: 'income' | 'expe
   return transactions.filter((t) => t.type === type);
 }
 
+/** Ordinary expenses: paid from the bank, UPI or cash (no card purchases, no card bill payments). */
+export function filterOrdinaryExpenses(transactions: Transaction[]): Transaction[] {
+  return transactions.filter(isOrdinaryExpense);
+}
+
+/**
+ * Ordinary finance (bank, UPI and cash) for a set of transactions, with the
+ * credit card totals kept beside it, never mixed in:
+ * - totalIncome / totalExpenses: ordinary income and expenses only;
+ * - netBalance: the change to the bank/cash balance (income − ordinary
+ *   expenses − card bills paid). Card purchases and refunds don't touch it.
+ * Without card entries everything is exactly as before (income − expenses).
+ */
 export function calculateSummary(transactions: Transaction[]): DashboardSummary {
-  let totalIncome = 0;
-  let totalExpenses = 0;
+  let income = 0;
+  let expenses = 0;
+  let card = 0;
+  let billPayments = 0;
+  let refunds = 0;
+  let balance = 0;
 
   for (const t of transactions) {
-    if (t.type === 'income') {
-      totalIncome += t.amount;
-    } else {
-      totalExpenses += t.amount;
-    }
+    const amount = toMinor(t.amount);
+    balance += balanceEffectMinor(t);
+    if (isOrdinaryIncome(t)) income += amount;
+    else if (isOrdinaryExpense(t)) expenses += amount;
+    else if (isCardPurchase(t)) card += amount;
+    else if (isCardBillPayment(t)) billPayments += amount;
+    else if (isCardRefund(t)) refunds += amount;
   }
 
-  const netBalance = totalIncome - totalExpenses;
-  const savingsRate = totalIncome > 0 ? (netBalance / totalIncome) * 100 : 0;
   const transactionCount = transactions.length;
   const avgTransactionValue = transactionCount > 0
     ? transactions.reduce((sum, t) => sum + t.amount, 0) / transactionCount
     : 0;
 
   return {
-    totalIncome,
-    totalExpenses,
-    netBalance,
-    savingsRate: Math.max(0, savingsRate),
+    totalIncome: fromMinor(income),
+    totalExpenses: fromMinor(expenses),
+    netBalance: fromMinor(balance),
+    savingsRate: income > 0 ? Math.max(0, (balance / income) * 100) : 0,
+    cardSpending: fromMinor(card),
+    cardBillPayments: fromMinor(billPayments),
+    cardRefunds: fromMinor(refunds),
     transactionCount,
     avgTransactionValue,
   };
@@ -136,6 +158,7 @@ export function aggregateMonthly(transactions: Transaction[], monthsBack: number
       label: getMonthLabel(d),
       income: 0,
       expenses: 0,
+      cardBillPayments: 0,
       net: 0,
       savingsRate: 0,
       transactionCount: 0,
@@ -147,17 +170,20 @@ export function aggregateMonthly(transactions: Transaction[], monthsBack: number
     const key = getMonthKey(d);
     const entry = map.get(key);
     if (entry) {
-      if (t.type === 'income') {
+      if (isOrdinaryIncome(t)) {
         entry.income += t.amount;
-      } else {
+      } else if (isOrdinaryExpense(t)) {
         entry.expenses += t.amount;
+      } else if (isCardBillPayment(t)) {
+        entry.cardBillPayments += t.amount;
       }
       entry.transactionCount += 1;
     }
   }
 
+  // Cash flow: card bills paid leave the bank/cash balance in the month they are paid.
   for (const entry of map.values()) {
-    entry.net = entry.income - entry.expenses;
+    entry.net = entry.income - entry.expenses - entry.cardBillPayments;
     entry.savingsRate = entry.income > 0 ? (entry.net / entry.income) * 100 : 0;
   }
 
@@ -186,9 +212,9 @@ export function aggregateDaily(transactions: Transaction[], range: DateRange): D
   for (const t of transactions) {
     const entry = map.get(t.date);
     if (entry) {
-      if (t.type === 'income') {
+      if (isOrdinaryIncome(t)) {
         entry.income += t.amount;
-      } else {
+      } else if (isOrdinaryExpense(t)) {
         entry.expenses += t.amount;
       }
       entry.transactionCount += 1;
@@ -204,7 +230,7 @@ export function buildChartData(
   monthsBack: number = 6
 ): ChartData {
   const filtered = filterByDateRange(transactions, range);
-  const expenses = filterByType(filtered, 'expense');
+  const expenses = filterOrdinaryExpenses(filtered);
 
   return {
     categories: aggregateByCategory(expenses),
@@ -219,7 +245,7 @@ export function buildAnalyticsSummary(
 ): AnalyticsSummary {
   const filtered = filterByDateRange(transactions, range);
   const summary = calculateSummary(filtered);
-  const expenses = filterByType(filtered, 'expense');
+  const expenses = filterOrdinaryExpenses(filtered);
   const categories = aggregateByCategory(expenses);
 
   const topCategory = categories.length > 0 ? categories[0].category : null;
@@ -259,19 +285,24 @@ export interface CategoryBreakdownRow {
 }
 
 /**
- * Spending per category for a set of transactions (expenses only). Every
- * configured category appears, including those with no spending, plus any
- * other category found in the data. Sorted by amount (highest first), then
- * alphabetically, so the order is stable. Percentages share one base: the
- * period's total expenses.
+ * Spending per category for a set of transactions. By default ordinary
+ * expenses only; pass isCardPurchase for credit card spending, which is
+ * analysed separately. Every configured category appears, including those
+ * with no spending, plus any other category found in the data. Sorted by
+ * amount (highest first), then alphabetically, so the order is stable.
+ * Percentages share one base: the period's total of the included records.
  */
-export function buildCategoryBreakdown(transactions: Transaction[], configured: readonly string[]): CategoryBreakdownRow[] {
+export function buildCategoryBreakdown(
+  transactions: Transaction[],
+  configured: readonly string[],
+  include: (t: Transaction) => boolean = isOrdinaryExpense,
+): CategoryBreakdownRow[] {
   const totals = new Map<string, { minor: number; count: number }>();
   for (const c of configured) totals.set(c, { minor: 0, count: 0 });
 
   let totalMinor = 0;
   for (const t of transactions) {
-    if (t.type !== 'expense') continue;
+    if (!include(t)) continue;
     const minor = Math.round(t.amount * 100);
     const entry = totals.get(t.category) ?? { minor: 0, count: 0 };
     entry.minor += minor;
@@ -323,7 +354,7 @@ export function cumulativeMonthSpend(transactions: Transaction[], monthKey: stri
   const perDay = (key: string, days: number) => {
     const minor = new Array<number>(days).fill(0);
     for (const t of transactions) {
-      if (t.type !== 'expense' || !t.date.startsWith(key)) continue;
+      if (!isOrdinaryExpense(t) || !t.date.startsWith(key)) continue;
       const day = Number(t.date.slice(8, 10));
       if (day >= 1 && day <= days) minor[day - 1] += Math.round(t.amount * 100);
     }

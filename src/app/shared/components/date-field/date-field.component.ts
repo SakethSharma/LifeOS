@@ -21,6 +21,16 @@ import { formatDateDisplay } from "../../../core/utilities/format.util";
 export class DateFieldComponent {
   value = input<string>("");
   ariaLabel = input<string>("Date");
+  /** Earliest selectable "YYYY-MM-DD" (empty = no limit). The picker disables earlier days. */
+  min = input<string>("");
+  /** Latest selectable "YYYY-MM-DD" (empty = no limit). The picker disables later days. */
+  max = input<string>("");
+
+  /** A value outside min/max (e.g. kept from before the limits changed). */
+  outOfRange = computed(() => {
+    const v = this.value();
+    return !!v && ((!!this.min() && v < this.min()) || (!!this.max() && v > this.max()));
+  });
 
   valueChange = output<string>();
 

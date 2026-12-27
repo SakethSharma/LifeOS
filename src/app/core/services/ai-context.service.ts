@@ -4,6 +4,7 @@ import { buildFinancialContext } from '../ai/financial-context.builder';
 import type { SalaryTaxFacts } from '../ai/financial-context.builder';
 import { SettingsService } from './settings.service';
 import { TransactionService } from './transaction.service';
+import { CreditCardService } from './credit-card.service';
 
 /**
  * Collects the LifeOS facts an AI request may use. Features publish their
@@ -14,6 +15,7 @@ import { TransactionService } from './transaction.service';
 export class AiContextService {
   private transactionService = inject(TransactionService);
   private settingsService = inject(SettingsService);
+  private creditCards = inject(CreditCardService);
 
   /** Latest salary & tax calculation this session; cleared when the calculator is reset. */
   readonly salaryTax = signal<SalaryTaxFacts | null>(null);
@@ -27,6 +29,7 @@ export class AiContextService {
       currencySymbol: this.settingsService.currencySymbol(),
       now: new Date(),
       salaryTax: this.salaryTax(),
+      creditCards: this.creditCards.cards(),
     });
   }
 }

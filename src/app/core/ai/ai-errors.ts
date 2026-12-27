@@ -158,7 +158,7 @@ const ERROR_COPY: Record<AiErrorCode, ErrorCopy> = {
     icon: '⚠',
     title: "AI isn't set up in this app yet",
     message:
-      "This app doesn't know the address of your LifeOS AI service. Enter it under Info → AI → Backend access (for example lifeos-api.netlify.app). Everything else keeps working normally.",
+      "This app doesn't know the address of your LifeOS AI service. That is your own API-only LifeOS AI site on Netlify; enter its address and your access code under Info → AI → Backend access. Everything else keeps working normally.",
     action: 'connect',
     actionLabel: 'Set Up AI Service',
   },

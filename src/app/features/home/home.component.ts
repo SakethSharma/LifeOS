@@ -4,6 +4,7 @@ import { TransactionService } from "../../core/services/transaction.service";
 import { AnalyticsService } from "../../core/services/analytics.service";
 import { SettingsService } from "../../core/services/settings.service";
 import { AiService } from "../../core/services/ai.service";
+import { CreditCardService } from "../../core/services/credit-card.service";
 import { InsightsService, type CachedAiAnalysis } from "../../core/services/insights.service";
 import { monthlyFactsFingerprint, type MonthlyFacts } from "../../core/ai/insight-payloads";
 import { getDateRange, getMonthKey, getMonthLabel, getMonthName } from "../../core/utilities/date.util";
@@ -23,7 +24,6 @@ const H = 96;
 const PAD_X = 4;
 const PAD_TOP = 8;
 
-import { SmsSetupPromptComponent } from "../sms-import/components/sms-setup-prompt/sms-setup-prompt.component";
 @Component({
   selector: "app-home",
   standalone: true,
@@ -36,7 +36,6 @@ import { SmsSetupPromptComponent } from "../sms-import/components/sms-setup-prom
     SalaryTaxCalculatorComponent,
     AppFooterComponent,
     AiStatusCardComponent,
-    SmsSetupPromptComponent,
   ],
 })
 export class HomeComponent {
@@ -44,6 +43,7 @@ export class HomeComponent {
   private analyticsService = inject(AnalyticsService);
   private settingsService = inject(SettingsService);
   private ai = inject(AiService);
+  private creditCards = inject(CreditCardService);
   private insights = inject(InsightsService);
   private router = inject(Router);
 
@@ -63,8 +63,20 @@ export class HomeComponent {
 
   summary = computed(() => this.analyticsService.getSummary(this.monthTransactions()));
 
-  /** All-time income minus expenses: the same figure the Dashboard shows for "All". */
+  /**
+   * Bank and cash balance over all time: the same figure the Dashboard shows
+   * as Net Balance for "All". Card purchases and card refunds never change
+   * it; a card bill leaves it when it is paid.
+   */
   totalBalance = computed(() => this.analyticsService.getSummary(this.transactions()).netBalance);
+
+  /** Credit card finance, kept apart from the balance above. */
+  cardAccounts = computed(() => {
+    const a = this.creditCards.accounts();
+    return [...a.cards.filter((c) => !c.archived || c.outstanding > 0), ...a.unassigned];
+  });
+  cardOutstanding = this.creditCards.totalOutstanding;
+  cardTotals = this.creditCards.totals;
 
   recentTransactions = computed(() => this.analyticsService.getRecent(this.monthTransactions(), 5));
 

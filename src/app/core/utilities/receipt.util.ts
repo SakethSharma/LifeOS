@@ -1,3 +1,4 @@
+import { isCardBillPayment, isCardPurchase, isCardRefund, normalizeCardName } from './credit-card.util';
 import type { Transaction } from '../models/transaction.model';
 import { needsNotes } from '../models/transaction.model';
 import type { Trip } from '../models/trip.model';
@@ -14,6 +15,9 @@ export interface ReceiptModel {
   typeLabel: string;
   amountText: string;
   isIncome: boolean;
+  /** Big line under the amount: who was paid / who paid, else the category. */
+  headline: string;
+  /** The transaction's own description, also shown as the labelled "Description" block. */
   description: string;
   dateTime: string;
   rows: ReceiptRow[];
@@ -21,16 +25,32 @@ export interface ReceiptModel {
   reference: string;
 }
 
-export function buildReceiptModel(tx: Transaction, trip: Trip | null | undefined, symbol: string): ReceiptModel {
+function receiptType(tx: Transaction): string {
+  if (isCardPurchase(tx)) return 'Credit card purchase';
+  if (isCardBillPayment(tx)) return 'Credit card bill payment';
+  if (isCardRefund(tx)) return 'Credit card refund';
+  return tx.type === 'income' ? 'Income' : 'Expense';
+}
+
+/** `cardName`: the registered card's current name, when the caller has it (else the name saved with the record). */
+export function buildReceiptModel(tx: Transaction, trip: Trip | null | undefined, symbol: string, cardName?: string): ReceiptModel {
   const isIncome = tx.type === 'income';
   const time = formatTime12(tx.time);
   const rows: ReceiptRow[] = [
-    { label: 'Type', value: isIncome ? 'Income' : 'Expense' },
+    { label: 'Type', value: receiptType(tx) },
     { label: 'Category', value: tx.category },
     { label: 'Payment mode', value: tx.paymentMethod?.trim() || 'Not recorded' },
     { label: isIncome ? 'Received from' : 'Merchant / Recipient', value: tx.merchant?.trim() || 'Not recorded' },
   ];
 
+  const card = normalizeCardName(cardName ?? tx.cardName) || 'Credit card';
+  if (isCardPurchase(tx)) {
+    rows.push({ label: 'Credit card', value: `${card} (owed on the card until its bill is paid; not taken from your bank or cash balance)` });
+  } else if (isCardBillPayment(tx)) {
+    rows.push({ label: 'Card paid', value: `${card} (not counted as spending again)` });
+  } else if (isCardRefund(tx)) {
+    rows.push({ label: 'Card credited', value: `${card} (lowers the card's outstanding; not added to your bank or cash balance)` });
+  }
   if (trip) {
     rows.push({ label: 'Trip', value: trip.title });
   }
@@ -62,7 +82,8 @@ export function buildReceiptModel(tx: Transaction, trip: Trip | null | undefined
     }
   }
 
-  const notes: ReceiptRow[] = [];
+  const description = tx.description?.trim() ?? '';
+  const notes: ReceiptRow[] = [{ label: 'Description', value: description || 'No description' }];
   if (needsNotes(tx)) notes.push({ label: 'Notes', value: 'Not added yet — edit this transaction to add a note' });
   else if (tx.notes?.trim()) notes.push({ label: 'Notes', value: tx.notes.trim() });
   if (tx.specialNotes?.trim()) notes.push({ label: 'Special notes', value: tx.specialNotes.trim() });
@@ -73,7 +94,8 @@ export function buildReceiptModel(tx: Transaction, trip: Trip | null | undefined
     typeLabel: isIncome ? 'Money received' : 'Payment',
     amountText: `${isIncome ? '+' : '-'}${formatCurrency(tx.amount, symbol)}`,
     isIncome,
-    description: tx.description,
+    headline: tx.merchant?.trim() || tx.category || description || (isIncome ? 'Income' : 'Expense'),
+    description,
     dateTime: `${formatDateDisplay(tx.date)}${time ? ` · ${time}` : ''}`,
     rows,
     notes,

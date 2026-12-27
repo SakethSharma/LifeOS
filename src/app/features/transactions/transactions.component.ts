@@ -17,6 +17,8 @@ import { ActivatedRoute, Router } from "@angular/router";
 import { TransactionService } from "../../core/services/transaction.service";
 import { TripService } from "../../core/services/trip.service";
 import { SettingsService } from "../../core/services/settings.service";
+import { CreditCardService } from "../../core/services/credit-card.service";
+import { cardLabel, isCardBillPayment, isCardPurchase, isCardRefund } from "../../core/utilities/credit-card.util";
 import { BackButtonService } from "../../core/services/back-button.service";
 import {
   Transaction,
@@ -72,6 +74,7 @@ export class TransactionsComponent implements OnInit, OnDestroy {
   private transactionService = inject(TransactionService);
   private tripService = inject(TripService);
   private settingsService = inject(SettingsService);
+  private creditCards = inject(CreditCardService);
   private backButton = inject(BackButtonService);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -139,6 +142,12 @@ export class TransactionsComponent implements OnInit, OnDestroy {
   formOpen = signal(false);
   editing = signal<Transaction | null>(null);
   readonly needsNotes = needsNotes;
+
+  /** "Card · HDFC Millennia", "Card bill · …", "Card refund · …" for credit card entries. */
+  cardBadge(tx: Transaction): string | null {
+    const kind = isCardPurchase(tx) ? "Card" : isCardBillPayment(tx) ? "Card bill" : isCardRefund(tx) ? "Card refund" : null;
+    return kind ? `${kind} · ${cardLabel(tx, this.creditCards.byId())}` : null;
+  }
   deleting = signal<Transaction | null>(null);
   highlightId = signal<string | null>(null);
   toast = signal<string | null>(null);

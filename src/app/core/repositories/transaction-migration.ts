@@ -1,5 +1,6 @@
 import type { Transaction } from '../models/transaction.model';
 import { normalizeExpenseCategory } from '../models/transaction.model';
+import { sanitizeCardFields } from '../utilities/credit-card.util';
 
 /**
  * Ordering key for the indexed transaction list: newest first when read in
@@ -44,9 +45,14 @@ export function migrateTransactionToV3(t: Transaction): boolean {
   return changed;
 }
 
-/** Same normalization for records coming from a backup file (any version). */
+/**
+ * Same normalization for records coming from a backup file (any version).
+ * Credit card details are kept only when they are complete and valid (a known
+ * card entry kind on the matching type, with a card id or name); otherwise
+ * they are dropped and the record keeps its ordinary meaning.
+ */
 export function normalizeImportedTransaction(t: Transaction): Transaction {
-  const copy: Transaction = { ...t };
+  const copy: Transaction = sanitizeCardFields({ ...t });
   migrateTransactionToV3(copy);
   return copy;
 }

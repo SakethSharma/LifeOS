@@ -13,9 +13,10 @@
 import type { Transaction } from '../models/transaction.model';
 import type { Trip } from '../models/trip.model';
 import type { TripFinancials } from '../utilities/trip.util';
-import { formatDayMonYear, formatTripDate, paymentAccount } from '../utilities/trip.util';
+import { formatDayMonYear, formatTripDate, paymentAccount, tripLifecycle } from '../utilities/trip.util';
 import { formatCurrency, parseDate, toDateString } from '../utilities/format.util';
 import { fingerprint, fromMinor, percentOf, toMinor } from '../utilities/money.util';
+import { cardPeriodTotals, isOrdinaryExpense, isOrdinaryIncome } from '../utilities/credit-card.util';
 
 // ---- Monthly facts ------------------------------------------------------------------
 
@@ -35,7 +36,10 @@ export interface MonthlyFacts {
   monthToDate: boolean;
   daysCovered: number;
   currency: { code: string; symbol: string };
+  /** Ordinary finance (bank, UPI, cash). net = income − expenses − card bills paid. */
   totals: { income: number; expenses: number; net: number; expenseCount: number; savingsRatePct: number | null };
+  /** Credit card activity this month, kept apart from expenses. Present only when there was any. */
+  creditCard?: { purchases: number; billPayments: number; refunds: number };
   previousMonth: { month: string; expensesSamePeriod: number; expensesFullMonth: number; income: number };
   categories: MonthlyCategoryFact[];
   largestExpenses: { date: string; category: string; amount: number; timesTypical: number }[];
@@ -74,10 +78,12 @@ export function buildMonthlyFacts(
   const previous = transactions.filter((t) => t.date >= toDateString(prevFirst) && t.date <= toDateString(prevLast));
   const previousSame = previous.filter((t) => t.date <= toDateString(prevSameEnd));
 
+  // Ordinary finance only: card purchases, bills and refunds are reported in creditCard.
+  const matches = (t: Transaction, type: 'income' | 'expense') => (type === 'expense' ? isOrdinaryExpense(t) : isOrdinaryIncome(t));
   const sum = (list: Transaction[], type: 'income' | 'expense') =>
-    fromMinor(list.filter((t) => t.type === type).reduce((s, t) => s + toMinor(t.amount), 0));
+    fromMinor(list.filter((t) => matches(t, type)).reduce((s, t) => s + toMinor(t.amount), 0));
 
-  const expenses = current.filter((t) => t.type === 'expense');
+  const expenses = current.filter(isOrdinaryExpense);
   const income = sum(current, 'income');
   const spent = sum(current, 'expense');
 
@@ -89,10 +95,12 @@ export function buildMonthlyFacts(
     byCategory.set(t.category, e);
   }
   const prevByCategory = new Map<string, number>();
-  for (const t of previousSame.filter((x) => x.type === 'expense')) {
+  for (const t of previousSame.filter(isOrdinaryExpense)) {
     prevByCategory.set(t.category, (prevByCategory.get(t.category) ?? 0) + toMinor(t.amount));
   }
   const spentMinor = toMinor(spent);
+  const card = cardPeriodTotals(current);
+  const billsMinor = toMinor(card.repayments);
   const categoryNames = new Set([...byCategory.keys(), ...prevByCategory.keys()]);
   const categories: MonthlyCategoryFact[] = [...categoryNames]
     .map((category) => {
@@ -134,10 +142,13 @@ export function buildMonthlyFacts(
     totals: {
       income,
       expenses: spent,
-      net: fromMinor(toMinor(income) - spentMinor),
+      net: fromMinor(toMinor(income) - spentMinor - billsMinor),
       expenseCount: expenses.length,
-      savingsRatePct: income > 0 ? percentOf(toMinor(income) - spentMinor, toMinor(income)) : null,
+      savingsRatePct: income > 0 ? percentOf(toMinor(income) - spentMinor - billsMinor, toMinor(income)) : null,
     },
+    ...(card.purchases || card.repayments || card.refunds
+      ? { creditCard: { purchases: card.purchases, billPayments: card.repayments, refunds: card.refunds } }
+      : {}),
     previousMonth: {
       month: `${MONTHS[prevFirst.getMonth()]} ${prevFirst.getFullYear()}`,
       expensesSamePeriod: sum(previousSame, 'expense'),
@@ -359,7 +370,7 @@ export function buildTripSummaryInput(
       location: trip.location ?? null,
       startDate: formatTripDate(trip.startDate),
       endDate: trip.endDate ? formatTripDate(trip.endDate) : null,
-      status: trip.status === 'active' ? 'still ongoing' : 'completed',
+      status: { active: 'still ongoing', upcoming: 'not started yet', completed: 'completed' }[tripLifecycle(trip)],
       days: financials.days,
       members: trip.members,
       memoryPoints: trip.memories.map((m) => m.text),
@@ -387,6 +398,8 @@ export function buildTripSummaryInput(
       cash: financials.cashSpending,
       online: financials.onlineSpending,
       paymentNotRecorded: financials.unspecifiedSpending,
+      creditCard: financials.cardSpending,
+      creditCardRefunds: financials.cardRefunds,
       averagePerDay: financials.averageDaily,
       highestDay: financials.highestDay,
       categories: financials.categories,

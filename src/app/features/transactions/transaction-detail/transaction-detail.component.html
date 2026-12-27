@@ -18,7 +18,7 @@
 
       <div class="receipt-hero">
         <div id="receipt-amount" class="receipt-amount" [class.is-income]="r.isIncome">{{ r.amountText }}</div>
-        <h1 class="receipt-desc">{{ r.description }}</h1>
+        <h1 class="receipt-desc">{{ r.headline }}</h1>
         <div class="receipt-date">{{ r.dateTime }}</div>
       </div>
 
@@ -52,17 +52,20 @@
     @if (shareMessage(); as m) {
       <div class="notice" [class.notice-error]="m.kind === 'error'" role="status">
         {{ m.text }}
-        @if (m.kind === "ok" && canNativeShare()) {
-          <button type="button" class="btn btn-sm btn-secondary" (click)="shareNative()">Share…</button>
-        }
       </div>
     }
 
     <div class="receipt-actions">
-      <button type="button" class="btn btn-secondary" (click)="shareReceipt()" [disabled]="sharing()">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" y1="13.51" x2="15.42" y2="17.49" /><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" /></svg>
-        {{ sharing() ? "Creating…" : "Share" }}
+      <button type="button" class="btn btn-secondary" (click)="downloadReceipt()" [disabled]="busy() !== null">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+        {{ busy() === "download" ? "Saving…" : "Download Receipt" }}
       </button>
+      @if (canShare) {
+      <button type="button" class="btn btn-secondary" (click)="shareReceipt()" [disabled]="busy() !== null">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" y1="13.51" x2="15.42" y2="17.49" /><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" /></svg>
+        {{ busy() === "share" ? "Preparing…" : "Share" }}
+      </button>
+      }
       <button type="button" class="btn btn-secondary" (click)="editing.set(true)">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
         Edit

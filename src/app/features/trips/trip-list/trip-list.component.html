@@ -46,6 +46,7 @@
   <ul class="trip-grid" role="list">
     @for (trip of trips(); track trip.id) {
       @let f = money().get(trip.id);
+      @let phase = lifecycle(trip);
       <li>
         <a class="trip-card card" [routerLink]="['/trips', trip.id]">
           <div class="trip-top">
@@ -55,7 +56,7 @@
                 <span class="trip-loc">📍 {{ trip.location }}</span>
               }
             </div>
-            <span class="status-badge" [class.is-active]="trip.status === 'active'">{{ trip.status === "active" ? "Active" : "Completed" }}</span>
+            <span class="status-badge" [class.is-active]="phase === 'active'" [class.is-upcoming]="phase === 'upcoming'">{{ lifecycleLabels[phase] }}</span>
           </div>
 
           <p class="trip-dates">{{ dateText(trip) }}</p>
@@ -67,11 +68,11 @@
                 <dd class="text-expense">{{ f.totalExpenses | currencyFormat: symbol() }}</dd>
               </div>
               <div>
-                <dt>Cash · start → {{ trip.status === "active" ? "now" : "final" }}</dt>
+                <dt>Cash · start → {{ phase === "completed" ? "final" : "now" }}</dt>
                 <dd>{{ f.initialCash | currencyFormat: symbol() }} → {{ f.expectedCash | currencyFormat: symbol() }}</dd>
               </div>
               <div>
-                <dt>Online · start → {{ trip.status === "active" ? "now" : "final" }}</dt>
+                <dt>Online · start → {{ phase === "completed" ? "final" : "now" }}</dt>
                 <dd>{{ f.initialOnline | currencyFormat: symbol() }} → {{ f.expectedOnline | currencyFormat: symbol() }}</dd>
               </div>
             </dl>

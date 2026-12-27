@@ -1,14 +1,16 @@
 :host {
   display: block;
-  /* Cash / online: the first two slots of the validated categorical palette. */
+  /* Cash / online / credit card: the first three slots of the validated categorical palette. */
   --pay-online: #257de0;
   --pay-cash: #f47230;
+  --pay-card: #00b894;
   --pay-none: var(--border-strong);
 }
 
 :host-context([data-theme="dark"]) {
   --pay-online: #338ced;
   --pay-cash: #e76624;
+  --pay-card: #00a888;
 }
 
 .head-skeleton { height: 160px; margin-bottom: 1rem; }
@@ -69,6 +71,11 @@
 
   &.is-active {
     background: var(--success-light);
+    color: var(--text-primary);
+  }
+
+  &.is-upcoming {
+    background: var(--primary-light);
     color: var(--text-primary);
   }
 }
@@ -334,6 +341,7 @@
 .seg { min-width: 4px; }
 .seg-cash { background: var(--pay-cash); }
 .seg-online { background: var(--pay-online); }
+.seg-card { background: var(--pay-card); }
 .seg-none { background: var(--pay-none); }
 
 .split-legend {

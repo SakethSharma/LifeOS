@@ -2,7 +2,8 @@ import type { Transaction } from '../models/transaction.model';
 import { isCashPayment } from '../models/transaction.model';
 import type { Trip, TripAccount, TripBalanceEntry } from '../models/trip.model';
 import { fingerprint, fromMinor, percentOf, toMinor } from './money.util';
-import { parseDate, toDateString } from './format.util';
+import { formatDateDisplay, formatTime12, parseDate, toDateString } from './format.util';
+import { isCardBillPayment, isCardPurchase, isCardRefund } from './credit-card.util';
 
 // ---- Dates ---------------------------------------------------------------------
 
@@ -91,27 +92,167 @@ export function manualTripDefaults(trip: Trip): { date: string; time: string } {
   return { date: trip.startDate, time: MANUAL_TRIP_DEFAULT_TIME };
 }
 
+// ---- Itinerary dates ------------------------------------------------------------
+
+/**
+ * Dates an itinerary stop may use: on or after the start date, and on or
+ * before the end date when there is one (no artificial end otherwise).
+ * Empty strings mean "no bound". An end date before the start is ignored
+ * here (the trip form reports that error separately).
+ */
+export function itineraryDateBounds(startDate: string, endDate?: string | null): { min: string; max: string } {
+  const valid = (d: string | null | undefined) => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const min = valid(startDate) ? startDate : '';
+  const max = valid(endDate) && (!min || (endDate as string) >= min) ? (endDate as string) : '';
+  return { min, max };
+}
+
+/** Whether a "YYYY-MM-DD" itinerary date is allowed by the trip dates (undated stops always are). */
+export function itineraryDateAllowed(date: string | undefined, startDate: string, endDate?: string | null): boolean {
+  if (!date) return true;
+  const { min, max } = itineraryDateBounds(startDate, endDate);
+  return (!min || date >= min) && (!max || date <= max);
+}
+
+/** Itinerary stops whose date falls outside the trip dates (never removed automatically). */
+export function itineraryOutOfRange<T extends { date?: string }>(items: readonly T[], startDate: string, endDate?: string | null): T[] {
+  return items.filter((item) => !itineraryDateAllowed(item.date, startDate, endDate));
+}
+
+// ---- Manual trip assignment ------------------------------------------------------
+
+/** Time used when a transaction is moved to the start of a trip that has no start time: 12:00 AM. */
+export const TRIP_START_FALLBACK_TIME = '00:00';
+
+export type TripAssignmentCheck =
+  | { mismatch: false }
+  | {
+      mismatch: true;
+      /** The transaction's current date/time (time may be absent). */
+      current: { date: string; time?: string };
+      /** What it becomes if the user confirms: the trip start. */
+      proposed: { date: string; time: string };
+    };
+
+/**
+ * Manually assigning an existing transaction to a trip: when its date/time
+ * lies outside the trip (bounds inclusive; open-ended trips only have a
+ * start), the user must confirm moving it to the trip start
+ * (trip start time, or 12:00 AM when the trip has none). Dates are compared
+ * as local calendar values — no UTC conversion, so no day shifts.
+ */
+export function checkTripAssignment(
+  trip: Trip,
+  tx: Pick<Transaction, 'date' | 'time'>,
+): TripAssignmentCheck {
+  if (tx.date && tripContains(trip, tx.date, tx.time || undefined)) return { mismatch: false };
+  return {
+    mismatch: true,
+    current: { date: tx.date, ...(tx.time ? { time: tx.time } : {}) },
+    proposed: { date: trip.startDate, time: trip.startTime || TRIP_START_FALLBACK_TIME },
+  };
+}
+
+/** "20-Dec-2026 at 06:00 AM" (date only when there is no time). */
+export function formatDateAtTime(date: string, time?: string): string {
+  const d = date ? formatDateDisplay(date, false) : 'no date';
+  const t = formatTime12(time);
+  return t ? `${d} at ${t}` : d;
+}
+
+/** Text of the "Transaction Date Doesn't Match Trip Dates" confirmation. */
+export function tripMismatchCopy(
+  trip: Pick<Trip, 'startDate' | 'endDate'>,
+  items: readonly { description: string; current: { date: string; time?: string }; proposed: { date: string; time: string } }[],
+): { title: string; range: string; lines: string[]; outcome: string } {
+  const range = trip.endDate
+    ? `${formatDateDisplay(trip.startDate, false)} to ${formatDateDisplay(trip.endDate, false)}`
+    : `${formatDateDisplay(trip.startDate, false)} onwards (no end date yet)`;
+  const proposed = items[0] ? formatDateAtTime(items[0].proposed.date, items[0].proposed.time) : '';
+  if (items.length === 1) {
+    return {
+      title: "Transaction Date Doesn't Match Trip Dates",
+      range,
+      lines: [`However, this transaction is currently dated ${formatDateAtTime(items[0].current.date, items[0].current.time)}.`],
+      outcome: `If you continue, the transaction's date and time will be changed to ${proposed}.`,
+    };
+  }
+  return {
+    title: "Transaction Dates Don't Match Trip Dates",
+    range,
+    lines: items.map((i) => `${i.description || 'Transaction'}: ${formatDateAtTime(i.current.date, i.current.time)}`),
+    outcome: `If you continue, these ${items.length} transactions will be moved to ${proposed}. Transactions already within the trip dates keep their dates.`,
+  };
+}
+
 /** Inclusive number of calendar days between two "YYYY-MM-DD" dates (min 1). */
 export function daySpan(from: string, to: string): number {
   const ms = parseDate(to).getTime() - parseDate(from).getTime();
   return Math.max(1, Math.round(ms / 86_400_000) + 1);
 }
 
-/** Active trips first (latest start first), then completed ones (latest end first). */
-export function sortTripsForDisplay(trips: Trip[]): Trip[] {
+// ---- Lifecycle ----------------------------------------------------------------------
+
+/** Where a trip is in its life, worked out from its dates every time (never stored). */
+export type TripLifecycle = 'upcoming' | 'active' | 'completed';
+
+export const TRIP_LIFECYCLE_LABELS: Record<TripLifecycle, string> = {
+  upcoming: 'Upcoming',
+  active: 'Active',
+  completed: 'Completed',
+};
+
+/**
+ * - completed: ended with "End Trip" (the existing manual rule), or its end
+ *   date is before today. A trip ending today stays active until that local
+ *   day is over, whatever its end time.
+ * - upcoming: starts after today.
+ * - active: everything else, including trips with no end date that have started.
+ *
+ * Dates are compared as local "YYYY-MM-DD" calendar days (`today` comes from
+ * toDateString, which reads the device's local date), so there is no UTC shift.
+ * Nothing is written to the trip: completed trips stay editable and countable.
+ */
+export function tripLifecycle(
+  trip: Pick<Trip, 'status' | 'startDate' | 'endDate'>,
+  today: string = toDateString(new Date()),
+): TripLifecycle {
+  if (trip.status === 'completed') return 'completed';
+  if (trip.endDate && trip.endDate < today) return 'completed';
+  if (trip.startDate > today) return 'upcoming';
+  return 'active';
+}
+
+const LIFECYCLE_ORDER: Record<TripLifecycle, number> = { active: 0, upcoming: 1, completed: 2 };
+
+/**
+ * Active trips first (latest start first), then upcoming ones (soonest start
+ * first), then completed ones (latest end first).
+ */
+export function sortTripsForDisplay(trips: Trip[], today: string = toDateString(new Date())): Trip[] {
+  const phase = new Map(trips.map((t) => [t.id, tripLifecycle(t, today)]));
   return [...trips].sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
-    const aKey = a.status === 'active' ? a.startDate : (a.endDate ?? a.startDate);
-    const bKey = b.status === 'active' ? b.startDate : (b.endDate ?? b.startDate);
+    const pa = phase.get(a.id) as TripLifecycle;
+    const pb = phase.get(b.id) as TripLifecycle;
+    if (pa !== pb) return LIFECYCLE_ORDER[pa] - LIFECYCLE_ORDER[pb];
+    if (pa === 'upcoming') return a.startDate.localeCompare(b.startDate) || b.updatedAt.localeCompare(a.updatedAt);
+    const aKey = pa === 'active' ? a.startDate : (a.endDate ?? a.startDate);
+    const bKey = pb === 'active' ? b.startDate : (b.endDate ?? b.startDate);
     return bKey.localeCompare(aKey) || b.updatedAt.localeCompare(a.updatedAt);
   });
 }
 
 // ---- Balances & analytics -----------------------------------------------------------
 
-export type PaymentAccount = TripAccount | 'unspecified';
+export type PaymentAccount = TripAccount | 'card' | 'unspecified';
 
-export function paymentAccount(t: Pick<Transaction, 'paymentMethod'>): PaymentAccount {
+/**
+ * Which trip balance a transaction uses. A credit card purchase or a refund
+ * credited to a card uses neither (they change what is owed on the card);
+ * older card records without card details count as online, as they always have.
+ */
+export function paymentAccount(t: Pick<Transaction, 'paymentMethod' | 'type' | 'cardEntry' | 'cardId' | 'cardName'>): PaymentAccount {
+  if (isCardPurchase(t) || isCardRefund(t)) return 'card';
   if (!t.paymentMethod?.trim()) return 'unspecified';
   return isCashPayment(t.paymentMethod) ? 'cash' : 'online';
 }
@@ -140,6 +281,12 @@ export interface TripFinancials {
   onlineSpending: number;
   /** Expenses with no payment method: counted as spending, not taken from either balance. */
   unspecifiedSpending: number;
+  /** Credit card purchases: counted as spending, owed on the card, not taken from either balance. */
+  cardSpending: number;
+  /** Credit card bills paid during the trip: taken from a balance, never counted as spending. */
+  cardBillPayments: number;
+  /** Refunds credited to a credit card: lower what is owed on the card; not trip income, not in either balance. */
+  cardRefunds: number;
   transfersToCash: number;
   transfersToOnline: number;
   adjustmentsNet: { cash: number; online: number };
@@ -174,6 +321,9 @@ export function computeTripFinancials(
     cashSpend: 0,
     onlineSpend: 0,
     unspecifiedSpend: 0,
+    cardSpend: 0,
+    billPayments: 0,
+    cardRefunds: 0,
     income: 0,
     toCash: 0,
     toOnline: 0,
@@ -189,8 +339,17 @@ export function computeTripFinancials(
     const amount = toMinor(t.amount);
     const account = paymentAccount(t);
 
-    if (t.type === 'expense') {
-      if (account === 'cash') {
+    if (isCardBillPayment(t)) {
+      // Pays for purchases already counted: leaves the balance it was paid from, not spending.
+      minor.billPayments += amount;
+      if (account === 'cash') minor.cash -= amount;
+      else if (account === 'online') minor.online -= amount;
+    } else if (isCardRefund(t)) {
+      minor.cardRefunds += amount;
+    } else if (t.type === 'expense') {
+      if (account === 'card') {
+        minor.cardSpend += amount;
+      } else if (account === 'cash') {
         minor.cashSpend += amount;
         minor.cash -= amount;
       } else if (account === 'online') {
@@ -230,7 +389,7 @@ export function computeTripFinancials(
     }
   }
 
-  const totalSpendMinor = minor.cashSpend + minor.onlineSpend + minor.unspecifiedSpend;
+  const totalSpendMinor = minor.cashSpend + minor.onlineSpend + minor.unspecifiedSpend + minor.cardSpend;
   const totalExpenses = fromMinor(totalSpendMinor);
 
   const categories = [...byCategory.entries()]
@@ -274,6 +433,9 @@ export function computeTripFinancials(
     cashSpending: fromMinor(minor.cashSpend),
     onlineSpending: fromMinor(minor.onlineSpend),
     unspecifiedSpending: fromMinor(minor.unspecifiedSpend),
+    cardSpending: fromMinor(minor.cardSpend),
+    cardBillPayments: fromMinor(minor.billPayments),
+    cardRefunds: fromMinor(minor.cardRefunds),
     transfersToCash: fromMinor(minor.toCash),
     transfersToOnline: fromMinor(minor.toOnline),
     adjustmentsNet: { cash: fromMinor(minor.adjCash), online: fromMinor(minor.adjOnline) },
@@ -310,7 +472,7 @@ export function validateTransfer(f: TripFinancials, from: TripAccount, amount: n
 export function tripDataFingerprint(trip: Trip, transactions: Transaction[], ledger: TripBalanceEntry[]): string {
   const own = transactions
     .filter((t) => t.tripId === trip.id)
-    .map((t) => [t.id, t.type, t.amount, t.category, t.date, t.time ?? '', t.paymentMethod ?? '', t.description, t.tripDescription ?? '', t.tripMemory ?? ''])
+    .map((t) => [t.id, t.type, t.amount, t.category, t.date, t.time ?? '', t.paymentMethod ?? '', t.description, t.tripDescription ?? '', t.tripMemory ?? '', ...(t.cardEntry ? [t.cardEntry] : [])]) // card detail only when present, so older summaries stay current
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   const entries = ledger
     .filter((e) => e.tripId === trip.id)
