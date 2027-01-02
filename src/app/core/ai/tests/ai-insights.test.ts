@@ -74,12 +74,12 @@ function manager(respond: (path: string, body: Record<string, unknown>) => Respo
 }
 
 const connectOk = (body: Record<string, unknown>) =>
-  json(200, { success: true, provider: body['provider'], credential: 'sealed', keyHint: 'sk-••••••••1234', verified: true });
+  json(200, { success: true, provider: body['provider'], credential: 'sealed', keyHint: 'sk-ant-••••••••1234', verified: true });
 
 // ---- Pasted keys --------------------------------------------------------------------------
 
 test('keys: normalizeApiKeyInput removes only what copying adds', () => {
-  const key = 'sk-proj-AbC123_def-456';
+  const key = 'sk-ant-api03-AbC123_def-456';
   for (const pasted of [
     key,
     `  ${key}\n`,
@@ -89,8 +89,8 @@ test('keys: normalizeApiKeyInput removes only what copying adds', () => {
     `'${key}'`,
     `\u201C${key}\u201D`,
     `Bearer ${key}`,
-    `OPENAI_API_KEY=${key}`,
-    `export OPENAI_API_KEY="${key}"`,
+    `ANTHROPIC_API_KEY=${key}`,
+    `export ANTHROPIC_API_KEY="${key}"`,
     `GEMINI_API_KEY: ${key}`,
     `\u00A0${key}\u00A0`,
     `${key};`,
@@ -105,24 +105,23 @@ test('keys: normalizeApiKeyInput removes only what copying adds', () => {
 test('keys: detectKeyProvider recognises well-known prefixes and never guesses otherwise', () => {
   assert.equal(detectKeyProvider('sk-ant-api03-abcdefghijklmnop'), 'anthropic');
   assert.equal(detectKeyProvider('AIzaSyA1234567890abcdefghijklmnopq'), 'gemini');
-  assert.equal(detectKeyProvider('sk-proj-abcdefghijklmnopqrstuv'), 'openai');
-  assert.equal(detectKeyProvider('sk-abcdefghijklmnopqrstuvwx'), 'openai');
+  assert.equal(detectKeyProvider('sk-proj-abcdefghijklmnopqrstuv'), null, 'OpenAI keys are not a LifeOS provider');
   assert.equal(detectKeyProvider('some-unknown-format-key'), null);
   assert.equal(detectKeyProvider('AIza'), null);
 });
 
 test('keys: a key for another provider is caught on the device and never sent', async () => {
   const { m, sent } = manager((_p, b) => connectOk(b));
-  const result = await m.saveKey('openai', 'sk-ant-api03-abcdefghijklmnopqrstu');
+  const result = await m.saveKey('gemini', 'sk-ant-api03-abcdefghijklmnopqrstu');
   assert.equal(result.errorCode, 'KEY_PROVIDER_MISMATCH');
   assert.equal(sent.length, 0, 'the key did not leave the device');
-  assert.equal(m.state.providers.openai, undefined, 'nothing was saved');
+  assert.equal(m.state.providers.gemini, undefined, 'nothing was saved');
 });
 
 test('keys: the backend receives the cleaned key, and no raw key is kept on the device', async () => {
-  const key = 'sk-proj-abcdefghijklmnopqrstuv';
+  const key = 'sk-ant-api03-abcdefghijklmnopqrstuv';
   const { m, sent, mem } = manager((_p, b) => connectOk(b));
-  const result = await m.saveKey('openai', `\u200B"Bearer ${key}"`);
+  const result = await m.saveKey('anthropic', `\u200B"Bearer ${key}"`);
   assert.equal(result.errorCode, null);
   assert.equal(sent[0].body['apiKey'], key);
   const stored = JSON.stringify(Object.fromEntries(Array.from({ length: mem.length }, (_, i) => [mem.key(i), mem.getItem(mem.key(i)!)])));
@@ -133,9 +132,9 @@ test('keys: CREDENTIAL_EXPIRED marks the saved key for re-entry with its own mes
   const { m } = manager((path, b) =>
     path === 'connect' ? connectOk(b) : json(401, { success: false, errorCode: 'CREDENTIAL_EXPIRED' }),
   );
-  await m.saveKey('openai', 'sk-proj-abcdefghijklmnopqrstuv');
+  await m.saveKey('anthropic', 'sk-ant-api03-abcdefghijklmnopqrstuv');
   await assert.rejects(m.extract('monthly_analysis', [asDataBlock({})]), (e: unknown) => e instanceof AiRequestError && e.code === 'CREDENTIAL_EXPIRED');
-  assert.equal(m.state.providers.openai?.status, 'failed');
+  assert.equal(m.state.providers.anthropic?.status, 'failed');
   const view = describeAiError('CREDENTIAL_EXPIRED');
   assert.equal(view.action, 'check-key');
   assert.ok(!/check your api key/i.test(view.message), 'a correct key is not blamed');
@@ -146,16 +145,16 @@ test('keys: CREDENTIAL_EXPIRED marks the saved key for re-entry with its own mes
 
 test('analysis requests: success, provider error, empty response, network failure and timeout', async () => {
   const ok = manager((path, b) => (path === 'connect' ? connectOk(b) : json(200, { success: true, message: '{"observations":["x"]}' })));
-  await ok.m.saveKey('openai', 'sk-proj-abcdefghijklmnopqrstuv');
+  await ok.m.saveKey('anthropic', 'sk-ant-api03-abcdefghijklmnopqrstuv');
   const reply = await ok.m.extract('monthly_analysis', [asDataBlock({ a: 1 })]);
   assert.deepEqual(parseMonthlyAnalysis(reply).observations, ['x']);
   assert.equal(ok.sent[1].body['task'], 'monthly_analysis');
 
   for (const [errorCode, status] of [['PROVIDER_ERROR', 502], ['EMPTY_RESPONSE', 502], ['RATE_LIMITED', 429]] as const) {
     const h = manager((path, b) => (path === 'connect' ? connectOk(b) : json(status, { success: false, errorCode })));
-    await h.m.saveKey('openai', 'sk-proj-abcdefghijklmnopqrstuv');
+    await h.m.saveKey('anthropic', 'sk-ant-api03-abcdefghijklmnopqrstuv');
     await assert.rejects(h.m.extract('trip_summary', [asDataBlock({})]), (e: unknown) => e instanceof AiRequestError && e.code === errorCode);
-    assert.equal(h.m.state.providers.openai?.status, 'connected', `${errorCode} does not blame the key`);
+    assert.equal(h.m.state.providers.anthropic?.status, 'connected', `${errorCode} does not blame the key`);
   }
 
   let calls = 0;
@@ -165,7 +164,7 @@ test('analysis requests: success, provider error, empty response, network failur
     if (calls === 1) return connectOk(body);
     throw new TypeError('Failed to fetch');
   }) as unknown as typeof fetch);
-  await net.m.saveKey('openai', 'sk-proj-abcdefghijklmnopqrstuv');
+  await net.m.saveKey('anthropic', 'sk-ant-api03-abcdefghijklmnopqrstuv');
   await assert.rejects(net.m.extract('monthly_analysis', [asDataBlock({})]), (e: unknown) => e instanceof AiRequestError && e.code === 'NETWORK_ERROR');
 
   let n = 0;
@@ -176,7 +175,7 @@ test('analysis requests: success, provider error, empty response, network failur
       init.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')));
     });
   }) as unknown as typeof fetch);
-  await slow.m.saveKey('openai', 'sk-proj-abcdefghijklmnopqrstuv');
+  await slow.m.saveKey('anthropic', 'sk-ant-api03-abcdefghijklmnopqrstuv');
   await assert.rejects(slow.m.extract('monthly_analysis', [asDataBlock({})]), (e: unknown) => e instanceof AiRequestError && e.code === 'TIMEOUT');
 });
 

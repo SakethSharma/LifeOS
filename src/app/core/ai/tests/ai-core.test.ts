@@ -74,10 +74,10 @@ function tx(partial: Partial<Transaction> & Pick<Transaction, 'type' | 'amount' 
 // ---- API key masking -----------------------------------------------------------
 
 test('maskApiKey shows only a known prefix and the last 4 characters', () => {
-  const key = 'sk-proj-abcdefghijklmnopqrstuvwxyz1234';
+  const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz1234';
   const masked = maskApiKey(key);
 
-  assert.equal(masked, 'sk-proj-••••••••1234');
+  assert.equal(masked, 'sk-ant-••••••••1234');
   assert.ok(!masked.includes('abcdefgh'));
   assert.equal(maskApiKey('sk-ant-api03-SECRETSECRETSECRET9876'), 'sk-ant-••••••••9876');
   assert.equal(maskApiKey('short'), '••••••••', 'short input reveals nothing');
@@ -103,7 +103,7 @@ test('every error code has friendly copy and an action', () => {
 test('client: offline is detected before any request is made', async () => {
   const { client, calls } = makeClient(() => jsonResponse(200, {}), () => false);
 
-  assert.equal(await codeOf(client.chat({ provider: 'openai', history: [], message: 'hi', context: null }, 'cred')), 'OFFLINE');
+  assert.equal(await codeOf(client.chat({ provider: 'gemini', history: [], message: 'hi', context: null }, 'cred')), 'OFFLINE');
   assert.equal(calls.length, 0);
 });
 
@@ -113,19 +113,19 @@ test('client: connection dropping mid-request maps to OFFLINE, otherwise NETWORK
     online = false;
     throw new TypeError('Failed to fetch');
   }, () => online);
-  assert.equal(await codeOf(failing.client.test('openai', 'cred')), 'OFFLINE');
+  assert.equal(await codeOf(failing.client.test('gemini', 'cred')), 'OFFLINE');
 
   const network = makeClient(() => {
     throw new TypeError('Failed to fetch');
   });
-  assert.equal(await codeOf(network.client.test('openai', 'cred')), 'NETWORK_ERROR');
+  assert.equal(await codeOf(network.client.test('gemini', 'cred')), 'NETWORK_ERROR');
 });
 
 test('client: timeout maps to TIMEOUT', async () => {
   const { client } = makeClient(() => {
     throw new DOMException('The operation timed out.', 'TimeoutError');
   });
-  assert.equal(await codeOf(client.test('openai', 'cred')), 'TIMEOUT');
+  assert.equal(await codeOf(client.test('gemini', 'cred')), 'TIMEOUT');
 });
 
 test('client: backend error codes pass through; unknown codes become UNKNOWN_ERROR', async () => {
@@ -136,63 +136,63 @@ test('client: backend error codes pass through; unknown codes become UNKNOWN_ERR
     [502, 'RATE_LIMITED'],
   ] as const) {
     const { client } = makeClient(() => jsonResponse(status, { success: false, errorCode: code }));
-    assert.equal(await codeOf(client.chat({ provider: 'openai', history: [], message: 'x', context: null }, 'c')), code);
+    assert.equal(await codeOf(client.chat({ provider: 'gemini', history: [], message: 'x', context: null }, 'c')), code);
   }
 
   const { client } = makeClient(() => jsonResponse(500, { success: false, errorCode: 'SOMETHING_NEW', detail: 'raw' }));
-  assert.equal(await codeOf(client.test('openai', 'c')), 'UNKNOWN_ERROR');
+  assert.equal(await codeOf(client.test('gemini', 'c')), 'UNKNOWN_ERROR');
 });
 
 test('client: non-backend responses (SPA fallback, gateway errors) are classified safely', async () => {
   const spa = makeClient(() => new Response('<!doctype html><html></html>', { status: 200 }));
-  assert.equal(await codeOf(spa.client.test('openai', 'c')), 'BACKEND_NOT_RUNNING');
+  assert.equal(await codeOf(spa.client.test('gemini', 'c')), 'BACKEND_NOT_RUNNING');
 
   const gateway = makeClient(() => new Response('Bad gateway', { status: 504 }));
-  assert.equal(await codeOf(gateway.client.test('openai', 'c')), 'TIMEOUT');
+  assert.equal(await codeOf(gateway.client.test('gemini', 'c')), 'TIMEOUT');
 
   const crash = makeClient(() => new Response('oops', { status: 500 }));
-  assert.equal(await codeOf(crash.client.test('openai', 'c')), 'SERVER_ERROR');
+  assert.equal(await codeOf(crash.client.test('gemini', 'c')), 'SERVER_ERROR');
 
   const noBackend = new AiBackendClient({ baseUrl: null, isOnline: () => true, fetch: fetch });
-  assert.equal(await codeOf(noBackend.test('openai', 'c')), 'BACKEND_UNAVAILABLE');
+  assert.equal(await codeOf(noBackend.test('gemini', 'c')), 'BACKEND_UNAVAILABLE');
 });
 
 test('client: a plain file server (no AI backend) is reported as "AI backend isn\'t running"', async () => {
   // Exactly what http-server answers to POST /api/ai/connect: 405 with an empty body.
   const staticServer405 = makeClient(() => new Response(null, { status: 405 }));
-  assert.equal(await codeOf(staticServer405.client.connect({ provider: 'openai', apiKey: 'k' })), 'BACKEND_NOT_RUNNING');
+  assert.equal(await codeOf(staticServer405.client.connect({ provider: 'gemini', apiKey: 'k' })), 'BACKEND_NOT_RUNNING');
 
   const staticServer404 = makeClient(() => new Response('Not found', { status: 404 }));
-  assert.equal(await codeOf(staticServer404.client.test('openai', 'c')), 'BACKEND_NOT_RUNNING');
+  assert.equal(await codeOf(staticServer404.client.test('gemini', 'c')), 'BACKEND_NOT_RUNNING');
 
   const view = describeAiError('BACKEND_NOT_RUNNING');
-  assert.equal(view.title, "AI backend isn't running");
-  assert.match(view.message, /npm run serve:local/);
+  assert.equal(view.title, "AI isn't available right now");
+  assert.ok(!/serve:local|backend|netlify/i.test(view.message), 'no internal infrastructure details in the UI');
 });
 
 test('client: real backend errors are never mistaken for a missing backend', async () => {
   // The LifeOS backend's own 405 (wrong method) is JSON and keeps its meaning.
   const backend405 = makeClient(() => jsonResponse(405, { success: false, errorCode: 'INVALID_REQUEST' }));
-  assert.equal(await codeOf(backend405.client.test('openai', 'c')), 'INVALID_REQUEST');
+  assert.equal(await codeOf(backend405.client.test('gemini', 'c')), 'INVALID_REQUEST');
 
   const backend404 = makeClient(() => jsonResponse(404, { success: false, errorCode: 'INVALID_REQUEST' }));
-  assert.equal(await codeOf(backend404.client.test('openai', 'c')), 'INVALID_REQUEST');
+  assert.equal(await codeOf(backend404.client.test('gemini', 'c')), 'INVALID_REQUEST');
 
   const invalidKey = makeClient(() => jsonResponse(401, { success: false, errorCode: 'INVALID_KEY' }));
-  assert.equal(await codeOf(invalidKey.client.connect({ provider: 'openai', apiKey: 'k' })), 'INVALID_KEY');
+  assert.equal(await codeOf(invalidKey.client.connect({ provider: 'gemini', apiKey: 'k' })), 'INVALID_KEY');
 
   const serverError = makeClient(() => jsonResponse(500, { success: false, errorCode: 'SERVER_ERROR' }));
-  assert.equal(await codeOf(serverError.client.test('openai', 'c')), 'SERVER_ERROR');
+  assert.equal(await codeOf(serverError.client.test('gemini', 'c')), 'SERVER_ERROR');
 
   const unexpected403 = makeClient(() => new Response('Forbidden', { status: 403 }));
-  assert.equal(await codeOf(unexpected403.client.test('openai', 'c')), 'UNKNOWN_ERROR', 'other statuses are not relabelled');
+  assert.equal(await codeOf(unexpected403.client.test('gemini', 'c')), 'UNKNOWN_ERROR', 'other statuses are not relabelled');
 });
 
 test('client: successful chat returns the message; credential travels only in the header', async () => {
-  const { client, calls } = makeClient(() => jsonResponse(200, { success: true, provider: 'openai', message: 'You spent most on Food.' }));
+  const { client, calls } = makeClient(() => jsonResponse(200, { success: true, provider: 'gemini', message: 'You spent most on Food.' }));
 
   const reply = await client.chat(
-    { provider: 'openai', history: [], message: 'Where did I spend most?', context: { a: 1 } },
+    { provider: 'gemini', history: [], message: 'Where did I spend most?', context: { a: 1 } },
     'SEALED-CREDENTIAL',
   );
 
@@ -205,10 +205,10 @@ test('client: successful chat returns the message; credential travels only in th
 
 test('client: connect is the only call that carries the raw key, and has no credential header', async () => {
   const { client, calls } = makeClient(() =>
-    jsonResponse(200, { success: true, provider: 'openai', credential: 'v1.a.b', keyHint: 'sk-••••••••1234' }),
+    jsonResponse(200, { success: true, provider: 'gemini', credential: 'v1.a.b', keyHint: 'AIza••••••••1234' }),
   );
 
-  const result = await client.connect({ provider: 'openai', apiKey: 'sk-test-key-1234' });
+  const result = await client.connect({ provider: 'gemini', apiKey: 'AIzaTestKey1234' });
 
   assert.equal(result.credential, 'v1.a.b');
   assert.equal(calls[0].url, '/api/ai/connect');
@@ -224,7 +224,7 @@ test('storage: keeps one sealed credential per provider, never a raw key', () =>
   storage.save({
     active: 'gemini',
     providers: {
-      openai: { credential: 'v1.o.o', keyHint: 'sk-••••••••1111', savedAt: 't', status: 'connected' },
+      anthropic: { credential: 'v1.o.o', keyHint: 'sk-ant-••••••••1111', savedAt: 't', status: 'connected' },
       gemini: { credential: 'v1.g.g', keyHint: 'AIza••••••••2222', savedAt: 't', status: 'not_tested' },
     },
   });
@@ -234,7 +234,7 @@ test('storage: keeps one sealed credential per provider, never a raw key', () =>
 
   const loaded = storage.load();
   assert.equal(loaded.active, 'gemini');
-  assert.equal(loaded.providers.openai?.credential, 'v1.o.o');
+  assert.equal(loaded.providers.anthropic?.credential, 'v1.o.o');
   assert.equal(loaded.providers.gemini?.status, 'not_tested');
 
   storage.clear();
@@ -265,12 +265,12 @@ test('storage: corrupt, unknown, or unavailable storage degrades to "nothing con
     AI_CONNECTIONS_STORAGE_KEY,
     JSON.stringify({
       active: 'someone-else',
-      providers: { 'someone-else': { credential: 'x' }, openai: { credential: '' }, gemini: { credential: 'v1.g', status: 'weird' } },
+      providers: { 'someone-else': { credential: 'x' }, openai: { credential: 'v1.o' }, anthropic: { credential: '' }, gemini: { credential: 'v1.g', status: 'weird' } },
     }),
   );
   const loaded = new AiConnectionStorage(mem).load();
   assert.equal(loaded.active, null, 'unknown active provider ignored');
-  assert.deepEqual(Object.keys(loaded.providers), ['gemini'], 'unknown providers and empty credentials dropped');
+  assert.deepEqual(Object.keys(loaded.providers), ['gemini'], 'unknown (and retired, e.g. openai) providers and empty credentials dropped');
   assert.equal(loaded.providers.gemini?.status, 'not_tested', 'unknown status is not trusted as connected');
 
   const nothing = new AiConnectionStorage(null);
@@ -463,13 +463,17 @@ test('context: no transactions says so instead of inventing numbers; tax facts p
 // ---- Setup guide / carousel ------------------------------------------------------------
 
 test('guides: each provider has 4–6 steps, official https links, and no real-looking keys', () => {
-  const officialHosts = ['platform.openai.com', 'aistudio.google.com', 'platform.claude.com'];
+  const officialHosts = ['aistudio.google.com', 'platform.claude.com'];
+
+  assert.deepEqual(AI_PROVIDERS.map((p) => p.id), ['gemini', 'anthropic'], 'only the supported providers have guides');
 
   for (const provider of AI_PROVIDERS) {
     assert.ok(provider.steps.length >= 4 && provider.steps.length <= 6, provider.id);
 
     for (const step of provider.steps) {
-      assert.ok(step.title && step.body, 'every step has text for when images are unavailable');
+      assert.ok(step.title && step.illustration, 'every step is a picture with a title (the title is its text alternative)');
+      assert.ok(step.title.length <= 45, `short step title: ${step.title}`);
+      assert.equal((step as { body?: string }).body, undefined, 'no explanatory paragraphs');
       if (step.link) {
         const url = new URL(step.link.url);
         assert.equal(url.protocol, 'https:');
@@ -481,8 +485,8 @@ test('guides: each provider has 4–6 steps, official https links, and no real-l
     }
   }
 
-  const openAiFirst = AI_PROVIDERS.find((p) => p.id === 'openai')!.steps[0].body;
-  assert.match(openAiFirst, /not ChatGPT/, 'distinguishes ChatGPT from the API platform');
+  assert.equal(AI_PROVIDERS.find((p) => p.id === 'anthropic')!.steps[0].title, 'Open the Claude Console and sign in');
+  assert.ok(!JSON.stringify(AI_PROVIDERS).match(/openai|chatgpt/i), 'no OpenAI / ChatGPT guide content');
 });
 
 test('carousel: navigation stays in bounds and swipes need a clear horizontal gesture', () => {
@@ -586,7 +590,7 @@ test('chat: attachments are sent with their message, kept for Try Again, and onl
 // ---- Multi-provider connections ---------------------------------------------------
 
 import { AiConnectionManager } from '../ai-connection-manager';
-import { AI_PROVIDER_CAPABILITIES, isBillingError, unsupportedAttachmentKinds } from '../ai-contract';
+import { AI_PROVIDER_CAPABILITIES, AI_PROVIDER_IDS, detectKeyProvider, isAiProviderId, isBillingError, unsupportedAttachmentKinds } from '../ai-contract';
 import { getBillingUrl, getProviderInfo } from '../ai-provider-guides';
 
 type BackendCall = { path: string; body: Record<string, unknown>; credential: string | undefined };
@@ -624,23 +628,22 @@ function makeManager(respond?: (call: BackendCall) => Response | undefined, mem 
 test('providers: each provider is configured independently; adding one never replaces another', async () => {
   const { manager } = makeManager();
 
-  assert.equal((await manager.saveKey('openai', 'sk-openai-key-000000000000')).errorCode, null);
   assert.equal((await manager.saveKey('gemini', 'AIzaGeminiKey0000000000000')).errorCode, null);
   assert.equal((await manager.saveKey('anthropic', 'sk-ant-key-00000000000000')).errorCode, null);
 
   const state = manager.state;
-  assert.deepEqual(Object.keys(state.providers).sort(), ['anthropic', 'gemini', 'openai']);
-  assert.equal(state.active, 'openai', 'the first provider became active; later ones did not switch it silently');
+  assert.deepEqual(Object.keys(state.providers).sort(), ['anthropic', 'gemini']);
+  assert.equal(state.active, 'gemini', 'the first provider became active; later ones did not switch it silently');
   assert.ok(!JSON.stringify(state).includes('sealed-for'), 'the state shown to the UI has no credentials');
 });
 
 test('providers: switching changes which provider — and whose credential — is used for each request', async () => {
   const { manager, calls } = makeManager();
-  await manager.saveKey('openai', 'sk-openai-key-000000000000');
+  await manager.saveKey('anthropic', 'sk-ant-key-00000000000000');
   await manager.saveKey('gemini', 'AIzaGeminiKey0000000000000');
 
   const first = await manager.chat([], 'Hi', null);
-  assert.equal(first.provider, 'openai');
+  assert.equal(first.provider, 'anthropic');
 
   assert.equal(manager.setActiveProvider('gemini'), true);
   const second = await manager.chat([], 'Hi again', null);
@@ -649,7 +652,7 @@ test('providers: switching changes which provider — and whose credential — i
 
   const chats = calls.filter((c) => c.path === 'chat');
   assert.deepEqual(chats.map((c) => [c.body['provider'], c.credential]), [
-    ['openai', 'sealed-for-openai'],
+    ['anthropic', 'sealed-for-anthropic'],
     ['gemini', 'sealed-for-gemini'],
   ]);
 
@@ -673,15 +676,15 @@ test('providers: a rejected key is never saved, and a failed update keeps the ex
     reject && c.path === 'connect' ? jsonResponse(401, { success: false, errorCode: 'INVALID_KEY' }) : undefined,
   );
 
-  await manager.saveKey('openai', 'sk-good-key-0000000000000');
+  await manager.saveKey('anthropic', 'sk-ant-good-key-0000000000000');
   reject = true;
-  const result = await manager.saveKey('openai', 'sk-bad-key-00000000000000');
+  const result = await manager.saveKey('anthropic', 'sk-ant-bad-key-00000000000000');
   assert.equal(result.errorCode, 'INVALID_KEY');
-  assert.equal(manager.state.providers.openai?.status, 'connected', 'the working key is still there');
+  assert.equal(manager.state.providers.anthropic?.status, 'connected', 'the working key is still there');
 
-  const fresh = await manager.saveKey('anthropic', 'sk-ant-bad-0000000000000');
+  const fresh = await manager.saveKey('gemini', 'AIzaBadGeminiKey00000000000');
   assert.equal(fresh.errorCode, 'INVALID_KEY');
-  assert.equal(manager.state.providers.anthropic, undefined);
+  assert.equal(manager.state.providers.gemini, undefined);
 });
 
 test('providers: a key that stops working is marked failed and blocked; other providers stay usable', async () => {
@@ -692,18 +695,18 @@ test('providers: a key that stops working is marked failed and blocked; other pr
       : undefined,
   );
   await manager.saveKey('gemini', 'AIzaGeminiKey0000000000000');
-  await manager.saveKey('openai', 'sk-openai-key-000000000000');
+  await manager.saveKey('anthropic', 'sk-ant-key-00000000000000');
 
   geminiRejects = true;
   await assert.rejects(manager.chat([], 'Hi', null));
   assert.equal(manager.state.providers.gemini?.status, 'failed');
-  assert.deepEqual(manager.usableProviders(), ['openai']);
+  assert.deepEqual(manager.usableProviders(), ['anthropic']);
 
   const before = calls.length;
   await assert.rejects(manager.chat([], 'Hi', null), (e: unknown) => e instanceof AiRequestError && e.code === 'INVALID_KEY');
   assert.equal(calls.length, before, 'no request is sent with a key known to be rejected');
   assert.equal(manager.setActiveProvider('gemini'), false);
-  assert.equal(manager.setActiveProvider('openai'), true);
+  assert.equal(manager.setActiveProvider('anthropic'), true);
 });
 
 test('providers: an unverified save shows "Not tested" until a real call succeeds', async () => {
@@ -726,27 +729,27 @@ test('providers: a failed request is never retried through another provider', as
   const { manager, calls } = makeManager((c) =>
     c.path === 'chat' ? jsonResponse(402, { success: false, errorCode: 'QUOTA_EXCEEDED' }) : undefined,
   );
-  await manager.saveKey('openai', 'sk-openai-key-000000000000');
+  await manager.saveKey('gemini', 'AIzaGeminiKey0000000000000');
   await manager.saveKey('anthropic', 'sk-ant-key-00000000000000');
 
   await assert.rejects(manager.chat([], 'Hi', null), (e: unknown) => e instanceof AiRequestError && e.code === 'QUOTA_EXCEEDED');
 
   const chats = calls.filter((c) => c.path === 'chat');
   assert.equal(chats.length, 1);
-  assert.equal(chats[0].body['provider'], 'openai');
-  assert.equal(manager.state.active, 'openai', 'still on the provider the user chose');
-  assert.equal(manager.state.providers.openai?.status, 'connected', 'a billing problem does not mark the key as failed');
+  assert.equal(chats[0].body['provider'], 'gemini');
+  assert.equal(manager.state.active, 'gemini', 'still on the provider the user chose');
+  assert.equal(manager.state.providers.gemini?.status, 'connected', 'a billing problem does not mark the key as failed');
 });
 
 test('providers: removing one keeps the others; removing the active one selects another ready provider', async () => {
   const { manager, mem } = makeManager();
-  await manager.saveKey('openai', 'sk-openai-key-000000000000');
+  await manager.saveKey('anthropic', 'sk-ant-key-00000000000000');
   await manager.saveKey('gemini', 'AIzaGeminiKey0000000000000');
 
-  manager.removeProvider('openai');
+  manager.removeProvider('anthropic');
   assert.equal(manager.state.active, 'gemini');
   assert.deepEqual(Object.keys(manager.state.providers), ['gemini']);
-  assert.ok(!(mem.map.get(AI_CONNECTIONS_STORAGE_KEY) ?? '').includes('sealed-for-openai'), 'removed from storage');
+  assert.ok(!(mem.map.get(AI_CONNECTIONS_STORAGE_KEY) ?? '').includes('sealed-for-anthropic'), 'removed from storage');
 
   manager.removeProvider('gemini');
   assert.equal(manager.state.active, null);
@@ -755,19 +758,19 @@ test('providers: removing one keeps the others; removing the active one selects 
 test('providers: connections persist per provider across app restarts', async () => {
   const mem = memoryStorage();
   const first = makeManager(undefined, mem);
-  await first.manager.saveKey('openai', 'sk-openai-key-000000000000');
+  await first.manager.saveKey('anthropic', 'sk-ant-key-00000000000000');
   await first.manager.saveKey('gemini', 'AIzaGeminiKey0000000000000');
   first.manager.setActiveProvider('gemini');
 
   const restarted = makeManager(undefined, mem);
   assert.equal(restarted.manager.state.active, 'gemini');
-  assert.deepEqual(Object.keys(restarted.manager.state.providers).sort(), ['gemini', 'openai']);
+  assert.deepEqual(Object.keys(restarted.manager.state.providers).sort(), ['anthropic', 'gemini']);
 });
 
 // ---- Billing links & error guidance -------------------------------------------------
 
 test('billing: each provider maps to its official billing page; nothing else can be opened', () => {
-  assert.equal(getBillingUrl('openai'), 'https://platform.openai.com/settings/organization/billing/overview');
+  assert.equal(getBillingUrl('openai' as never), null, 'OpenAI is not a LifeOS provider');
   assert.equal(getBillingUrl('gemini'), 'https://aistudio.google.com/billing');
   assert.equal(getBillingUrl('anthropic'), 'https://platform.claude.com/settings/billing');
   assert.equal(getBillingUrl('evil' as never), null);
@@ -803,7 +806,7 @@ test('capabilities: attachments are checked against the selected provider', () =
   const pdf = { type: 'document' as const, mediaType: 'application/pdf', base64Data: 'JVBER' };
   const png = { type: 'image' as const, mediaType: 'image/png', base64Data: 'iVBOR' };
 
-  for (const id of ['openai', 'gemini', 'anthropic'] as const) {
+  for (const id of ['gemini', 'anthropic'] as const) {
     assert.deepEqual(unsupportedAttachmentKinds(id, [pdf, png]), [], `${id} reads images and PDFs`);
   }
 
@@ -811,8 +814,10 @@ test('capabilities: attachments are checked against the selected provider', () =
   assert.deepEqual(unsupportedAttachmentKinds('gemini', [pdf, png], imagesOnly), ['pdf']);
 });
 
-test('labels: OpenAI is presented as the OpenAI API, never as a ChatGPT subscription', () => {
-  assert.equal(getProviderInfo('openai').label, 'OpenAI API');
+test('labels: only the supported providers, each named as its API', () => {
+  assert.deepEqual(AI_PROVIDER_IDS, ['gemini', 'anthropic']);
+  assert.equal(isAiProviderId('openai'), false);
+  assert.equal(detectKeyProvider('sk-proj-abcdefghijklmnopqrstuvwxyz'), null, 'no OpenAI key detection');
   assert.equal(getProviderInfo('gemini').label, 'Google Gemini API');
   assert.equal(getProviderInfo('anthropic').label, 'Anthropic Claude API');
   assert.equal(getProviderInfo('gemini').shortName, 'Google Gemini');
@@ -821,7 +826,7 @@ test('labels: OpenAI is presented as the OpenAI API, never as a ChatGPT subscrip
 
 test('chat: replies record their provider; switch notices are shown but never sent to the AI', async () => {
   const histories: unknown[] = [];
-  let provider = 'OpenAI API';
+  let provider = 'Anthropic Claude API';
   const session = new AiChatSession(async (history) => {
     histories.push(history);
     return { text: `answer from ${provider}`, provider };
@@ -834,7 +839,7 @@ test('chat: replies record their provider; switch notices are shown but never se
 
   assert.deepEqual(session.state.messages.map((m) => [m.role, m.provider ?? '']), [
     ['user', ''],
-    ['assistant', 'OpenAI API'],
+    ['assistant', 'Anthropic Claude API'],
     ['notice', ''],
     ['user', ''],
     ['assistant', 'Google Gemini'],
@@ -842,7 +847,7 @@ test('chat: replies record their provider; switch notices are shown but never se
   assert.ok(!JSON.stringify(histories).includes('Switched to'), 'notices are not part of AI history');
   assert.deepEqual(histories[1], [
     { role: 'user', content: 'First' },
-    { role: 'assistant', content: 'answer from OpenAI API' },
+    { role: 'assistant', content: 'answer from Anthropic Claude API' },
   ]);
 });
 

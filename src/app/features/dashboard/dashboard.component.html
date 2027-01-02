@@ -98,7 +98,7 @@
 <!-- Charts stay visible whenever any data exists: they cover months, not the selected range. -->
 @if (transactions().length > 0) {
   <div class="grid grid-2 mb-4">
-    <div class="card">
+    <div #incomeExpensesCard id="income-vs-expenses" class="card scroll-target">
       <div class="card-header chart-header">
         <div class="card-title">Income vs Expenses</div>
         <div class="segmented" role="group" aria-label="Months shown">

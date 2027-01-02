@@ -57,7 +57,7 @@ const ERROR_COPY: Record<AiErrorCode, ErrorCopy> = {
     icon: '⚡',
     title: "Couldn't reach LifeOS AI",
     message:
-      'Please check your internet connection and try again. If this keeps happening while other apps work, open Info → AI → Backend access and tap "Check connection" to see exactly where it fails.',
+      'Please check your internet connection and try again.',
     ...RETRY,
   },
   TIMEOUT: {
@@ -108,7 +108,7 @@ const ERROR_COPY: Record<AiErrorCode, ErrorCopy> = {
   RATE_LIMITED: {
     icon: '⏱',
     title: 'Too many requests',
-    message: 'AI requests are being limited for a moment (by your AI provider or the LifeOS AI service). Wait a minute and try again.',
+    message: 'AI requests are being limited for a moment. Wait a minute and try again.',
     ...RETRY,
     extraActions: [SWITCH],
   },
@@ -156,32 +156,26 @@ const ERROR_COPY: Record<AiErrorCode, ErrorCopy> = {
   },
   BACKEND_UNAVAILABLE: {
     icon: '⚠',
-    title: "AI isn't set up in this app yet",
-    message:
-      "This app doesn't know the address of your LifeOS AI service. That is your own API-only LifeOS AI site on Netlify; enter its address and your access code under Info → AI → Backend access. Everything else keeps working normally.",
-    action: 'connect',
-    actionLabel: 'Set Up AI Service',
+    title: "AI isn't available right now",
+    message: "LifeOS couldn't reach AI right now. Please try again later. Everything else keeps working normally.",
+    ...RETRY,
   },
   ACCESS_DENIED: {
-    icon: '🔒',
-    title: 'Backend access code needed',
-    message:
-      'The LifeOS AI service needs your backend access code. Enter it under "Backend access" on the Info page, then try again. Your AI keys and data are unchanged.',
-    action: 'connect',
-    actionLabel: 'Enter Access Code',
+    icon: '⚠',
+    title: "AI isn't available right now",
+    message: "LifeOS couldn't connect to AI right now. Please try again later. Your AI keys and data are unchanged.",
+    ...RETRY,
   },
   BACKEND_PROTECTED: {
-    icon: '🔒',
-    title: 'AI service address is password-protected',
-    message:
-      'The AI service address answered with a login/password page instead of LifeOS AI. The Android app must use the API-only LifeOS AI site (LIFEOS_SITE_ROLE=api), not the password-protected website. Check the address under Info → AI → Backend access.',
-    action: 'connect',
-    actionLabel: 'Check Address',
+    icon: '⚠',
+    title: "AI isn't available right now",
+    message: "LifeOS couldn't reach AI right now. Please try again later. Everything else keeps working normally.",
+    ...RETRY,
   },
   BACKEND_NOT_RUNNING: {
     icon: '⚠',
-    title: "AI backend isn't running",
-    message: `LifeOS couldn't reach its AI service. If you run LifeOS on this computer, start the local AI server with "npm run serve:local", then try again.`,
+    title: "AI isn't available right now",
+    message: "LifeOS couldn't reach AI right now. Please try again later. Everything else keeps working normally.",
     ...RETRY,
   },
   LOCAL_AI_UNREACHABLE: {

@@ -12,7 +12,7 @@
   </header>
 
   <!-- App information & privacy -->
-  <section class="info-card" aria-label="App information and privacy">
+  <section #privacySection id="app-privacy" class="info-card scroll-target" aria-label="App information and privacy">
     <app-collapsible-section [(expanded)]="privacyOpen">
       <div collapsible-header>
         <h2 class="info-card-title">App information &amp; privacy</h2>
@@ -51,16 +51,13 @@
 
         <li class="fact">
           <span class="fact-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
           </span>
           <div>
-            <h3>LifeOS doesn't read your SMS</h3>
+            <h3>You choose what's attached</h3>
             <p>
-              This version of LifeOS, on the web and on Android, never reads
-              SMS and never asks for SMS permission. Transactions you imported
-              from SMS in an earlier version stay in your data; you can edit or
-              delete them like any other transaction. Files you attach are
-              chosen by you through your device's file picker.
+              LifeOS reads only the files you pick yourself through your
+              device's file picker, such as a receipt or a payslip.
             </p>
           </div>
         </li>
@@ -86,8 +83,8 @@
             <p>
               Nothing goes to an AI provider unless you connect one and use an AI
               feature. When you do, LifeOS sends your question, a summary of
-              figures it calculated, and any files you attach, through the
-              LifeOS AI service to your chosen provider.
+              figures it calculated, and any files you attach, over an
+              encrypted connection to your chosen provider.
               <button type="button" class="inline-link" (click)="aiOpen.set(true); aiPrivacyOpen.set(true)">
                 What exactly is sent?
               </button>
@@ -99,7 +96,7 @@
   </section>
 
   <!-- AI Insights -->
-  <section class="info-card" aria-label="AI Insights">
+  <section #aiSection id="ai-insights" class="info-card scroll-target" aria-label="AI Insights">
     <app-collapsible-section [(expanded)]="aiOpen">
       <div collapsible-header class="ai-header">
         <div>
@@ -129,9 +126,9 @@
                 suggest; it isn't professional financial, tax, or legal advice.
               </p>
               <p>
-                LifeOS works with the <strong>OpenAI API</strong>, the
-                <strong>Google Gemini API</strong>, and the
-                <strong>Anthropic Claude API</strong>, using your own API keys.
+                LifeOS works with the <strong>Google Gemini API</strong> and the
+                <strong>Anthropic Claude API</strong>, using your own API keys,
+                or with <strong>Ollama</strong> on your own computer.
                 LifeOS doesn't use a shared key or pay for AI usage. You can
                 connect several providers and switch between them; the selected
                 one answers new questions and reads salary documents.
@@ -205,11 +202,11 @@
               <p><strong>Sent when you generate an AI trip summary</strong> (only for that trip):</p>
               <ul>
                 <li>The trip's title, description, location, dates, members, itinerary, other details and memory points.</li>
-                <li>Its transactions' dates, categories, amounts, cash or online, descriptions (not for transactions imported from SMS), trip notes and memories.</li>
+                <li>Its transactions' dates, categories, amounts, cash or online, descriptions, trip notes and memories.</li>
                 <li>The spending and balance figures LifeOS calculated for the trip.</li>
               </ul>
 
-              <p><strong>Never sent:</strong> transaction notes, special notes, merchants, other trips, your full transaction list, or SMS messages and anything read from them other than amounts, dates and categories. Chat and monthly analysis never include transaction descriptions.</p>
+              <p><strong>Never sent:</strong> transaction notes, special notes, merchants, other trips, or your full transaction list. Chat and monthly analysis never include transaction descriptions.</p>
 
               <p>AI answers are saved on this device so the same analysis isn't requested twice; a new request is made only when you ask, and LifeOS tells you when the data has changed since.</p>
 
@@ -241,20 +238,11 @@
               </div>
               <div>
                 <dt>"Please enter your API key again"</dt>
-                <dd>Your saved key could no longer be used (it expired, or the LifeOS AI service was reconfigured). The key itself may be fine: paste it again with Update Key.</dd>
-              </div>
-              <div>
-                <dt>AI works on the computer but not in the Android app</dt>
-                <dd>
-                  The app can't use the website's address: it needs the API-only LifeOS AI site and your access code.
-                  Open Backend access above, enter the address (for example <code>your-api-site.netlify.app</code>) and the
-                  access code, then tap Check connection — it names the exact step that fails (address, DNS, certificate,
-                  password-protected site, server setup, access code or provider key).
-                </dd>
+                <dd>Your saved key could no longer be used (it expired). The key itself may be fine: paste it again with Update Key.</dd>
               </div>
               <div>
                 <dt>"That key is for a different provider"</dt>
-                <dd>OpenAI keys start with <code>sk-</code>, Anthropic keys with <code>sk-ant-</code> and Gemini keys with <code>AIza</code>. Add the key under the matching provider.</dd>
+                <dd>Anthropic keys start with <code>sk-ant-</code> and Gemini keys with <code>AIza</code>. Add the key under the matching provider.</dd>
               </div>
               <div>
                 <dt>Pasting a key</dt>
@@ -264,7 +252,7 @@
                 <dt>"AI usage unavailable"</dt>
                 <dd>
                   Your provider reported a credit, billing, or usage-limit problem. Use Open Usage Credits to review billing on
-                  the provider's site, or switch to another connected provider. ChatGPT, Claude, and Gemini app subscriptions
+                  the provider's site, or switch to another connected provider. Claude and Gemini app subscriptions
                   don't include API usage.
                 </dd>
               </div>
@@ -285,8 +273,8 @@
                 <dd>AI needs internet. Reconnect, then tap Try Again — your question is kept.</dd>
               </div>
               <div>
-                <dt>"AI backend isn't running" or "AI isn't available here yet"</dt>
-                <dd>The LifeOS AI service isn't reachable from this version of the app. Everything else in LifeOS keeps working.</dd>
+                <dt>"AI isn't available right now"</dt>
+                <dd>AI can't be reached at the moment. Everything else in LifeOS keeps working; try again later.</dd>
               </div>
             </dl>
           </app-collapsible-section>

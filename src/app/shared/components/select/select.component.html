@@ -15,9 +15,16 @@
   (click)="onTriggerClick()"
   (keydown)="onKeydown($event)"
 >
-  <span class="select-value" [class.placeholder]="!selectedLabel()">
-    {{ selectedLabel() || placeholder() }}
-  </span>
+  @if (selectedOption()?.detail) {
+    <span class="select-value with-detail">
+      <span class="option-label">{{ selectedLabel() }}</span>
+      <span class="option-detail">{{ selectedOption()?.detail }}</span>
+    </span>
+  } @else {
+    <span class="select-value" [class.placeholder]="!selectedLabel()">
+      {{ selectedLabel() || placeholder() }}
+    </span>
+  }
 
   <svg
     class="chevron"
@@ -56,9 +63,15 @@
         [class.selected]="option.value === value()"
         [attr.aria-selected]="option.value === value()"
         (click)="choose(option)"
+        [class.with-detail]="!!option.detail"
         (mouseenter)="activeIndex.set(i)"
       >
-        {{ option.label }}
+        @if (option.detail) {
+          <span class="option-label">{{ option.label }}</span>
+          <span class="option-detail">{{ option.detail }}</span>
+        } @else {
+          {{ option.label }}
+        }
       </li>
     }
   </ul>

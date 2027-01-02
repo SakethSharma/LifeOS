@@ -173,3 +173,54 @@
     </form>
   </div>
 </div>
+
+<!-- Refused save: these dates overlap other trips. Adjust them here, then try again. -->
+@if (conflicts() && !adjusting()) {
+  <div class="dialog-overlay" (click)="dismissConflicts()">
+    <div
+      class="dialog conflict-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="trip-conflict-title"
+      aria-describedby="trip-conflict-desc"
+      (click)="$event.stopPropagation()"
+    >
+      <div class="dialog-header">
+        <h2 class="dialog-title" id="trip-conflict-title">Trip dates overlap</h2>
+      </div>
+
+      <div class="dialog-body">
+        @if (liveConflicts().length) {
+          <p id="trip-conflict-desc" class="conflict-text">
+            {{ formatRange({ startDate: startDate(), endDate: endDate() || undefined }) }} overlaps
+            {{ liveConflicts().length === 1 ? "this trip" : "these trips" }}. Trips can't overlap, so
+            {{ isEdit() ? "this change" : "this trip" }} wasn't saved.
+          </p>
+          <ul class="conflict-list">
+            @for (t of liveConflicts(); track t.id) {
+              <li class="conflict-row">
+                <div class="conflict-info">
+                  <span class="conflict-name">{{ t.title }}</span>
+                  <span class="conflict-range">{{ formatRange(t) }}</span>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" (click)="adjusting.set(t)">Adjust</button>
+              </li>
+            }
+          </ul>
+          <p class="conflict-hint">A trip must start after the previous one ends: the next day, or a later time on the same day.</p>
+        } @else {
+          <p id="trip-conflict-desc" class="conflict-text">No overlaps are left. Tap Try Again to save.</p>
+        }
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-secondary" (click)="dismissConflicts()" [disabled]="saving()">Change Dates</button>
+        <button type="button" class="btn" (click)="retry()" [disabled]="saving()">{{ saving() ? "Saving…" : "Try Again" }}</button>
+      </div>
+    </div>
+  </div>
+}
+
+@if (adjusting(); as t) {
+  <app-trip-form-dialog [trip]="t" (saved)="adjusting.set(null)" (closed)="adjusting.set(null)" />
+}

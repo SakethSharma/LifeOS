@@ -13,7 +13,10 @@ export interface TransactionQuery {
   /** Inclusive "YYYY-MM-DD" bounds. */
   dateFrom?: string;
   dateTo?: string;
-  /** When off, trip tags are ignored (tagged and untagged transactions all show). */
+  /**
+   * When off, trip tags are ignored (tagged and untagged transactions all show).
+   * When on: every trip transaction, or only those of `tripIds` when one is chosen.
+   */
   tripFilterEnabled: boolean;
   tripIds: string[];
   /** Only transactions whose notes are still NOTES_NEEDED (e.g. imported from SMS). */
@@ -43,7 +46,7 @@ export function activeFilterCount(q: TransactionQuery): number {
     (q.categories.length ? 1 : 0) +
     (q.paymentMethods.length ? 1 : 0) +
     (q.dateFrom || q.dateTo ? 1 : 0) +
-    (q.tripFilterEnabled && q.tripIds.length ? 1 : 0) +
+    (q.tripFilterEnabled ? 1 : 0) +
     (q.notesNeeded ? 1 : 0) +
     (q.sort !== 'date-desc' ? 1 : 0)
   );
@@ -111,7 +114,7 @@ export function matchesTransactionQuery(
   if (q.dateFrom && t.date < q.dateFrom) return false;
   if (q.dateTo && t.date > q.dateTo) return false;
 
-  if (q.tripFilterEnabled && q.tripIds.length && (!t.tripId || !q.tripIds.includes(t.tripId))) {
+  if (q.tripFilterEnabled && (!t.tripId || (q.tripIds.length > 0 && !q.tripIds.includes(t.tripId)))) {
     return false;
   }
 

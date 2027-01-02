@@ -1,7 +1,6 @@
 /**
  * Navigation, receipts (description + saving on Android/browser), the ₹2,000
- * note, itinerary date limits, the trip-assignment date check and the AI
- * setup checklist. Run with: npm run test:app
+ * note, itinerary date limits and the trip-assignment date check. Run with: npm run test:app
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,8 +20,6 @@ import {
   itineraryOutOfRange,
   tripMismatchCopy,
 } from '../utilities/trip.util';
-import { aiReadiness } from '../ai/ai-readiness';
-import type { Diagnosis } from '../ai/ai-diagnostics';
 
 function tx(partial: Partial<Transaction> & Pick<Transaction, 'id' | 'amount' | 'date'>): Transaction {
   return { type: 'expense', category: 'Food', description: 'item', isDemo: false, createdAt: '', updatedAt: '', ...partial } as Transaction;
@@ -229,34 +226,90 @@ test('assignment: several transactions are listed, with one shared outcome', () 
   assert.match(copy.outcome, /these 2 transactions will be moved to 20-Dec-2026 at 12:00 AM/);
 });
 
-// ---- AI setup checklist (Android) ---------------------------------------------------------------
 
-const diagnosis = (partial: Partial<Diagnosis>): Diagnosis => ({ ok: false, code: 'OK', title: '', message: '', host: null, steps: [], ...partial });
+// ---- Chart tooltips stay on screen ----------------------------------------------------------
 
-test('AI readiness: nothing set → first step is the address, not ready', () => {
-  const r = aiReadiness({ addressHost: null, addressFromBuild: false, accessCodeSaved: false, providerConnected: false, providerLabel: null, lastCheck: null });
-  assert.equal(r.ready, false);
-  assert.equal(r.headline, 'Next: AI service address.');
-  assert.deepEqual(r.items.map((i) => i.state), ['todo', 'todo', 'todo', 'todo']);
-  assert.match(r.items[1].detail, /not your provider API key/);
+import { tooltipPosition } from '../../shared/components/chart/tooltip-position';
+
+test('tooltip: with room, it sits right of and below the point (ECharts default, desktop unchanged)', () => {
+  const at = tooltipPosition({ point: [100, 80], size: [120, 60], chartOffset: [300, 200], viewport: [1440, 900] });
+  assert.deepEqual(at, [120, 100]);
 });
 
-test('AI readiness: a failed check names the problem; a provider error lands on the provider line', () => {
-  const base = { addressHost: 'api.example', addressFromBuild: true, accessCodeSaved: true, providerConnected: true, providerLabel: 'OpenAI' };
-  const protectedSite = aiReadiness({ ...base, lastCheck: diagnosis({ code: 'SITE_PROTECTED', title: 'This address is password-protected' }) });
-  assert.equal(protectedSite.ready, false);
-  assert.deepEqual(protectedSite.items[2], { id: 'connection', label: 'Connection to the AI service', state: 'fail', detail: 'This address is password-protected' });
-  const badKey = aiReadiness({ ...base, lastCheck: diagnosis({ code: 'PROVIDER_ERROR', title: "Couldn't sign in to your AI provider" }) });
-  assert.equal(badKey.items[2].state, 'ok');
-  assert.equal(badKey.items[3].state, 'fail');
-  assert.equal(badKey.ready, false);
+test('tooltip: flips left near the right edge and above near the bottom edge', () => {
+  // Phone 360×640, chart 328 wide at x=16; point near the chart's right/bottom.
+  const [x, y] = tooltipPosition({ point: [310, 260], size: [140, 64], chartOffset: [16, 330], viewport: [360, 640] });
+  assert.equal(x, 310 - 20 - 140, 'opposite side horizontally');
+  assert.equal(y, 260 - 20 - 64, 'opposite side vertically');
+  assert.ok(16 + x >= 8 && 16 + x + 140 <= 352, 'fully inside the viewport');
 });
 
-test('AI readiness: all set and checked → ready', () => {
-  const r = aiReadiness({ addressHost: 'api.example', addressFromBuild: false, accessCodeSaved: true, providerConnected: true, providerLabel: 'Gemini', lastCheck: diagnosis({ ok: true }) });
-  assert.equal(r.ready, true);
-  assert.equal(r.headline, 'AI is ready to use.');
-  const unchecked = aiReadiness({ addressHost: 'api.example', addressFromBuild: false, accessCodeSaved: true, providerConnected: true, providerLabel: 'Gemini', lastCheck: null });
-  assert.equal(unchecked.ready, true);
-  assert.match(unchecked.headline, /Check connection/);
+test('tooltip: near the left and top edges it stays on the visible side', () => {
+  const [x, y] = tooltipPosition({ point: [4, 2], size: [140, 64], chartOffset: [16, 70], viewport: [360, 640] });
+  assert.equal(x, 24);
+  assert.equal(y, 22);
+});
+
+test('tooltip: too wide for either side → centred on the point and clamped inside the viewport', () => {
+  const margin = 8;
+  for (const px of [0, 60, 160, 300]) {
+    const [x] = tooltipPosition({ point: [px, 100], size: [220, 64], chartOffset: [16, 100], viewport: [320, 640] });
+    assert.ok(16 + x >= margin, `left edge visible for point ${px}`);
+    assert.ok(16 + x + 220 <= 320 - margin, `right edge visible for point ${px}`);
+  }
+  // Wider than the viewport itself: pinned to the left margin (max-width keeps it from exceeding the screen).
+  assert.equal(tooltipPosition({ point: [50, 50], size: [400, 40], chartOffset: [16, 100], viewport: [320, 640] })[0], margin - 16);
+});
+
+test('tooltip: a chart scrolled partly off screen still shows the tooltip inside the viewport', () => {
+  const [, y] = tooltipPosition({ point: [100, 20], size: [120, 60], chartOffset: [16, -40], viewport: [360, 640] });
+  assert.ok(-40 + y >= 8);
+});
+
+// ---- Trips never overlap ----------------------------------------------------------------------
+
+import { findOverlappingTrips, formatDayMonShortYear, formatTripRange, tripsOverlap } from '../utilities/trip.util';
+
+test('trip overlap: whole days without times; the next trip can start the following day', () => {
+  const a = { startDate: '2026-12-01', endDate: '2026-12-10' };
+  assert.equal(tripsOverlap(a, { startDate: '2026-12-11', endDate: '2026-12-15' }), false, 'next day: fine');
+  assert.equal(tripsOverlap(a, { startDate: '2026-12-10', endDate: '2026-12-15' }), true, 'same boundary day without times: overlap');
+  assert.equal(tripsOverlap(a, { startDate: '2026-11-20', endDate: '2026-12-01' }), true, 'touching the start day: overlap');
+  assert.equal(tripsOverlap(a, { startDate: '2026-12-03', endDate: '2026-12-04' }), true, 'inside');
+  assert.equal(tripsOverlap(a, { startDate: '2026-11-01', endDate: '2026-12-31' }), true, 'around');
+});
+
+test('trip overlap: with times, a trip may start later on the day the previous one ended — but not at the same moment', () => {
+  const a = { startDate: '2026-12-01', endDate: '2026-12-10', endTime: '10:00' };
+  assert.equal(tripsOverlap(a, { startDate: '2026-12-10', startTime: '10:01' }), false, 'an open-ended trip starting after a ended');
+  assert.equal(tripsOverlap(a, { startDate: '2026-12-10', startTime: '10:01', endDate: '2026-12-12' }), false);
+  assert.equal(tripsOverlap(a, { startDate: '2026-12-10', startTime: '10:00', endDate: '2026-12-12' }), true, 'touching at the same minute overlaps');
+});
+
+test('trip overlap: trips without an end date run on; earlier completed trips never conflict with them', () => {
+  const active = { startDate: '2026-12-01' };
+  assert.equal(tripsOverlap(active, { startDate: '2027-03-01', endDate: '2027-03-05' }), true, 'an active open-ended trip blocks later trips');
+  assert.equal(tripsOverlap(active, { startDate: '2026-11-01', endDate: '2026-11-30' }), false, 'a trip that ended before it started is fine');
+  assert.equal(tripsOverlap({ startDate: '2026-12-05' }, { startDate: '2026-12-09' }), true, 'two open-ended trips always overlap');
+});
+
+test('trip overlap: every conflicting trip is found (same destination told apart by dates); the edited trip is excluded', () => {
+  const goa1 = trip({ id: 'g1', title: 'Goa', startDate: '2026-01-05', endDate: '2026-01-10' });
+  const goa2 = trip({ id: 'g2', title: 'Goa', startDate: '2026-06-05', endDate: '2026-06-10' });
+  const ooty = trip({ id: 'o', title: 'Ooty', startDate: '2026-06-12', endDate: '2026-06-14' });
+  const all = [ooty, goa2, goa1];
+
+  assert.deepEqual(findOverlappingTrips(all, { startDate: '2026-06-08', endDate: '2026-06-13' }).map((t) => t.id), ['g2', 'o'], 'multiple conflicts, earliest first');
+  assert.deepEqual(findOverlappingTrips(all, { startDate: '2026-06-11', endDate: '2026-06-11' }), [], 'the gap between two trips is free');
+  assert.deepEqual(findOverlappingTrips(all, { startDate: '2026-06-06', endDate: '2026-06-09' }, 'g2').map((t) => t.id), [], 'editing a trip never conflicts with itself');
+  assert.deepEqual(findOverlappingTrips(all, { startDate: '2026-06-06', endDate: '2026-06-12' }, 'g2').map((t) => t.id), ['o'], 'an edit that runs into another trip is caught');
+  assert.notEqual(formatTripRange(goa1), formatTripRange(goa2), 'same destination, distinguishable by dates');
+});
+
+test('trip labels: DD-MMM-YY → DD-MMM-YY, or → Present without an end date', () => {
+  assert.equal(formatDayMonShortYear('2026-12-17'), '17-Dec-26');
+  assert.equal(formatDayMonShortYear('2030-01-03'), '03-Jan-30');
+  assert.equal(formatDayMonShortYear('nope'), '');
+  assert.equal(formatTripRange({ startDate: '2026-12-17', endDate: '2026-12-20' }), '17-Dec-26 → 20-Dec-26');
+  assert.equal(formatTripRange({ startDate: '2026-12-17' }), '17-Dec-26 → Present');
 });

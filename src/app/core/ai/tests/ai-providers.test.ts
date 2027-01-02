@@ -47,7 +47,7 @@ function setup(options: { ollama?: (call: Call) => Response | Promise<Response>;
         return json(200, { success: true, provider, credential: `sealed-for-${provider}`, keyHint: 'xx••••••••1234', verified: true });
       }
       if (url.endsWith('/models')) {
-        return json(200, { success: true, provider, defaultModel: 'gpt-4.1-mini', models: [{ id: 'gpt-4.1', label: 'gpt-4.1' }] });
+        return json(200, { success: true, provider, defaultModel: 'gemini-flash-latest', models: [{ id: 'gemini-2.5-pro', label: 'gemini-2.5-pro' }] });
       }
       return json(200, { success: true, provider, message: `reply from ${provider}` });
     }
@@ -250,24 +250,24 @@ test('ollama: the salary document reader also works with Ollama (extraction rule
 
 test('switching: each request uses only the active provider, its own model and its own credential', async () => {
   const { manager, calls } = setup();
-  await manager.saveKey('openai', 'sk-openai-key-000000000000');
+  await manager.saveKey('gemini', 'AIzaGeminiKey0000000000000');
   await manager.saveKey('anthropic', 'sk-ant-key-00000000000000');
   await manager.saveOllama('http://localhost:11434', 'llama3.2:latest');
-  assert.equal(manager.state.active, 'openai', 'adding providers never switches silently');
-  assert.ok(manager.setModel('openai', 'gpt-4.1'));
+  assert.equal(manager.state.active, 'gemini', 'adding providers never switches silently');
+  assert.ok(manager.setModel('gemini', 'gemini-2.5-pro'));
 
   calls.length = 0;
   await manager.chat([], 'Hi', null);
   assert.equal(calls[0].url, '/api/ai/chat');
-  assert.equal(calls[0].body?.['provider'], 'openai');
-  assert.equal(calls[0].body?.['model'], 'gpt-4.1');
-  assert.equal((calls[0].init.headers as Record<string, string>)[AI_CREDENTIAL_HEADER], 'sealed-for-openai');
+  assert.equal(calls[0].body?.['provider'], 'gemini');
+  assert.equal(calls[0].body?.['model'], 'gemini-2.5-pro');
+  assert.equal((calls[0].init.headers as Record<string, string>)[AI_CREDENTIAL_HEADER], 'sealed-for-gemini');
 
   manager.setActiveProvider('anthropic');
   calls.length = 0;
   await manager.chat([], 'Hi', null);
   assert.equal(calls[0].body?.['provider'], 'anthropic');
-  assert.equal(calls[0].body?.['model'], undefined, "OpenAI's model is never sent to Anthropic");
+  assert.equal(calls[0].body?.['model'], undefined, "Gemini's model is never sent to Anthropic");
   assert.equal((calls[0].init.headers as Record<string, string>)[AI_CREDENTIAL_HEADER], 'sealed-for-anthropic');
 
   manager.setActiveProvider('ollama');
@@ -279,7 +279,7 @@ test('switching: each request uses only the active provider, its own model and i
 
 test('switching: a failed Ollama request is not retried through a cloud provider', async () => {
   const { manager, calls } = setup({ ollama: async (c) => (c.url.endsWith('/api/tags') ? json(200, TAGS) : Promise.reject(new TypeError('x'))) });
-  await manager.saveKey('openai', 'sk-openai-key-000000000000');
+  await manager.saveKey('gemini', 'AIzaGeminiKey0000000000000');
   await manager.saveOllama('http://localhost:11434', 'llama3.2:latest');
   manager.setActiveProvider('ollama');
   calls.length = 0;
@@ -318,14 +318,14 @@ test('storage: tampered Ollama addresses and model ids are dropped on load', () 
     AI_CONNECTIONS_STORAGE_KEY,
     JSON.stringify({
       active: 'ollama',
-      providers: { openai: { credential: 'c', keyHint: 'h', savedAt: '', status: 'connected', model: '../../evil?x=' } },
+      providers: { gemini: { credential: 'c', keyHint: 'h', savedAt: '', status: 'connected', model: '../../evil?x=' } },
       ollama: { baseUrl: 'http://evil.example.com:11434', model: 'llama3.2', savedAt: '', status: 'connected' },
     }),
   );
 
   const loaded = new AiConnectionStorage(mem).load();
   assert.equal(loaded.ollama, undefined, 'plain-http non-local address refused');
-  assert.equal(loaded.providers.openai?.model, undefined, 'unsafe model id refused');
+  assert.equal(loaded.providers.gemini?.model, undefined, 'unsafe model id refused');
   assert.equal(loaded.active, null);
 });
 
@@ -333,14 +333,14 @@ test('storage: tampered Ollama addresses and model ids are dropped on load', () 
 
 test('models: cloud models are listed through the backend with that provider\'s own credential', async () => {
   const { manager, calls } = setup();
-  await manager.saveKey('openai', 'sk-openai-key-000000000000');
+  await manager.saveKey('gemini', 'AIzaGeminiKey0000000000000');
   calls.length = 0;
 
-  const result = await manager.listModels('openai');
+  const result = await manager.listModels('gemini');
 
-  assert.deepEqual(result, { models: [{ id: 'gpt-4.1', label: 'gpt-4.1' }], defaultModel: 'gpt-4.1-mini' });
+  assert.deepEqual(result, { models: [{ id: 'gemini-2.5-pro', label: 'gemini-2.5-pro' }], defaultModel: 'gemini-flash-latest' });
   assert.equal(calls[0].url, '/api/ai/models');
-  assert.equal((calls[0].init.headers as Record<string, string>)[AI_CREDENTIAL_HEADER], 'sealed-for-openai');
+  assert.equal((calls[0].init.headers as Record<string, string>)[AI_CREDENTIAL_HEADER], 'sealed-for-gemini');
   assert.equal(await codeOf(manager.listModels('anthropic')), 'NOT_CONFIGURED', 'unconfigured provider: no request');
 });
 
@@ -348,20 +348,20 @@ test('models: an answer for a different provider is refused', async () => {
   const { manager } = setup({
     backend: (c) => (c.url.endsWith('/models') ? json(200, { success: true, provider: 'gemini', models: [], defaultModel: 'x' }) : undefined),
   });
-  await manager.saveKey('openai', 'sk-openai-key-000000000000');
+  await manager.saveKey('anthropic', 'sk-ant-key-00000000000000');
 
-  assert.equal(await codeOf(manager.listModels('openai')), 'UNKNOWN_ERROR');
+  assert.equal(await codeOf(manager.listModels('anthropic')), 'UNKNOWN_ERROR');
 });
 
 test('models: invalid model ids are refused; null returns to the backend default', async () => {
   const { manager } = setup();
-  await manager.saveKey('openai', 'sk-openai-key-000000000000');
+  await manager.saveKey('anthropic', 'sk-ant-key-00000000000000');
 
-  assert.equal(manager.setModel('openai', 'gpt-4.1/../../x'), false);
-  assert.equal(manager.setModel('openai', 'gpt-4.1'), true);
-  assert.equal(manager.state.providers.openai?.model, 'gpt-4.1');
-  assert.equal(manager.setModel('openai', null), true);
-  assert.equal(manager.state.providers.openai?.model, undefined);
+  assert.equal(manager.setModel('anthropic', 'claude-sonnet-4-5/../../x'), false);
+  assert.equal(manager.setModel('anthropic', 'claude-sonnet-4-5'), true);
+  assert.equal(manager.state.providers.anthropic?.model, 'claude-sonnet-4-5');
+  assert.equal(manager.setModel('anthropic', null), true);
+  assert.equal(manager.state.providers.anthropic?.model, undefined);
   assert.equal(manager.setModel('gemini', 'gemini-2.5-flash'), false, 'unconfigured provider');
 
   assert.ok(isValidModelId('claude-haiku-4-5-20251001'));
@@ -372,11 +372,11 @@ test('models: invalid model ids are refused; null returns to the backend default
 
 test('models: re-saving a key keeps the chosen model', async () => {
   const { manager } = setup();
-  await manager.saveKey('openai', 'sk-openai-key-000000000000');
-  manager.setModel('openai', 'gpt-4.1');
-  await manager.saveKey('openai', 'sk-openai-key-111111111111');
+  await manager.saveKey('gemini', 'AIzaGeminiKey0000000000000');
+  manager.setModel('gemini', 'gemini-2.5-pro');
+  await manager.saveKey('gemini', 'AIzaGeminiKey1111111111111');
 
-  assert.equal(manager.state.providers.openai?.model, 'gpt-4.1');
+  assert.equal(manager.state.providers.gemini?.model, 'gemini-2.5-pro');
 });
 
 // ---- Presentation -----------------------------------------------------------------
@@ -386,6 +386,7 @@ test('ollama is app-only: the backend provider check rejects it and it has no bi
   assert.equal(getBillingUrl('ollama'), null);
   assert.equal(providerLabel('ollama'), 'Ollama (local)');
   assert.equal(isAiProviderId('chatgpt'), false, 'ChatGPT is never treated as an API provider');
+  assert.equal(isAiProviderId('openai'), false, 'OpenAI is not a LifeOS provider');
 });
 
 test('new error codes have friendly copy with a next step', () => {

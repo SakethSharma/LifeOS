@@ -182,12 +182,13 @@ test('date range filter is inclusive on both ends', () => {
   assert.deepEqual(ids, ['a', 'b']);
 });
 
-test('trip filter selects one or several trips; when off, untagged transactions show too', () => {
+test('trip filter: on = every trip transaction (All trips), or only the chosen trip; off = untagged show too', () => {
   const list = [tx({ id: 'a', tripId: 'goa' }), tx({ id: 'b', tripId: 'ooty' }), tx({ id: 'c' })];
   const run = (query: TransactionQuery) => list.filter((t) => matchesTransactionQuery(t, query)).map((t) => t.id);
 
   assert.deepEqual(run(q()), ['a', 'b', 'c']);
   assert.deepEqual(run(q({ tripFilterEnabled: false, tripIds: ['goa'] })), ['a', 'b', 'c'], 'ignored while off');
+  assert.deepEqual(run(q({ tripFilterEnabled: true, tripIds: [] })), ['a', 'b'], 'All trips: every trip transaction, none without a trip');
   assert.deepEqual(run(q({ tripFilterEnabled: true, tripIds: ['goa'] })), ['a']);
   assert.deepEqual(run(q({ tripFilterEnabled: true, tripIds: ['goa', 'ooty'] })), ['a', 'b']);
 });
@@ -195,7 +196,7 @@ test('trip filter selects one or several trips; when off, untagged transactions 
 test('active filter count reflects drawer filters only', () => {
   assert.equal(activeFilterCount(q({ search: 'x' })), 0);
   assert.equal(activeFilterCount(q({ categories: ['Food'], paymentMethods: ['UPI'], dateFrom: '2026-01-01' })), 3);
-  assert.equal(activeFilterCount(q({ tripFilterEnabled: true, tripIds: [] })), 0);
+  assert.equal(activeFilterCount(q({ tripFilterEnabled: true, tripIds: [] })), 1, 'All trips is a filter');
   assert.equal(activeFilterCount(q({ sort: 'amount-asc' })), 1);
 });
 

@@ -9,6 +9,7 @@ import {
   SimpleChanges,
 } from "@angular/core";
 import * as echarts from "echarts";
+import { tooltipPosition } from "./tooltip-position";
 
 export type ChartType = "bar" | "line" | "pie" | "donut" | "horizontalBar";
 
@@ -104,6 +105,7 @@ export class ChartComponent implements OnInit, OnChanges, OnDestroy {
 
       option = {
         tooltip: {
+          ...this.tooltipPlacement(),
           trigger: "item",
           show: this.showTooltip,
           formatter: "{b}: {c} ({d}%)",
@@ -189,6 +191,7 @@ export class ChartComponent implements OnInit, OnChanges, OnDestroy {
 
       option = {
         tooltip: {
+          ...this.tooltipPlacement(),
           trigger: "axis",
           show: this.showTooltip,
           axisPointer: {
@@ -259,5 +262,28 @@ export class ChartComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     this.chart.setOption(option, true);
+  }
+
+  /**
+   * Keeps the whole tooltip (month, year, amount) visible on every screen:
+   * attached to <body> so the card's overflow can't clip it, and placed
+   * beside the data point, flipping sides near the viewport's edges.
+   */
+  private tooltipPlacement(): echarts.TooltipComponentOption {
+    return {
+      appendTo: "body",
+      confine: false,
+      extraCssText: "max-width: calc(100vw - 16px); white-space: normal; overflow-wrap: anywhere;",
+      position: (point, _params, _dom, _rect, size) => {
+        const chartRect = this.container.nativeElement.getBoundingClientRect();
+        const root = document.documentElement;
+        return tooltipPosition({
+          point: [point[0], point[1]],
+          size: [size.contentSize[0], size.contentSize[1]],
+          chartOffset: [chartRect.left, chartRect.top],
+          viewport: [root.clientWidth || window.innerWidth, root.clientHeight || window.innerHeight],
+        });
+      },
+    };
   }
 }

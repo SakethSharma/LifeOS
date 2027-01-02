@@ -1,5 +1,7 @@
-import { Component, inject, computed, signal, OnInit } from "@angular/core";
-import { Router, RouterLink } from "@angular/router";
+import { Component, ElementRef, Injector, afterNextRender, inject, computed, effect, signal, viewChild, OnInit } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
+import { ActivatedRoute, Router, RouterLink } from "@angular/router";
+import { DASHBOARD_INCOME_EXPENSES_FRAGMENT, scrollToSection } from "../../core/utilities/section-links";
 import { TransactionService } from "../../core/services/transaction.service";
 import { SettingsService } from "../../core/services/settings.service";
 import { AnalyticsService } from "../../core/services/analytics.service";
@@ -68,6 +70,27 @@ export class DashboardComponent implements OnInit {
   private theme = inject(ThemeService);
   private creditCards = inject(CreditCardService);
   private router = inject(Router);
+  private route = inject(ActivatedRoute);
+  private injector = inject(Injector);
+
+  /** The "Income vs Expenses" card: Home → Interactive Analytics lands here. */
+  private incomeExpensesCard = viewChild<ElementRef<HTMLElement>>("incomeExpensesCard");
+  /** Set by #income-vs-expenses; cleared once the card (rendered after data loads) is scrolled to. */
+  private scrollToIncomeExpenses = signal(false);
+
+  constructor() {
+    this.route.fragment.pipe(takeUntilDestroyed()).subscribe((fragment) => {
+      if (fragment === DASHBOARD_INCOME_EXPENSES_FRAGMENT) this.scrollToIncomeExpenses.set(true);
+    });
+
+    // The charts appear only once transactions have loaded, so wait for the card.
+    effect(() => {
+      const card = this.incomeExpensesCard()?.nativeElement;
+      if (!card || !this.scrollToIncomeExpenses()) return;
+      this.scrollToIncomeExpenses.set(false);
+      afterNextRender(() => scrollToSection(card), { injector: this.injector });
+    });
+  }
 
   transactions = this.transactionService.transactions;
   loading = this.transactionService.loading;

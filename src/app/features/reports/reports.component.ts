@@ -2,6 +2,7 @@ import { Component, DestroyRef, ElementRef, OnInit, computed, inject, signal, vi
 import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
 import { SelectComponent, type SelectOption } from '../../shared/components/select/select.component';
 import { DateFieldComponent } from '../../shared/components/date-field/date-field.component';
+import { SnackbarComponent } from '../../shared/components/snackbar/snackbar.component';
 import { FinancialReportService } from '../../core/services/financial-report.service';
 import { TransactionService } from '../../core/services/transaction.service';
 import { ThemeService } from '../../core/services/theme.service';
@@ -17,6 +18,9 @@ import {
 } from '../../core/utilities/report-period';
 import { COMPACT_CHART_WIDTH, ledgerLines, type Cell, type LedgerDetail, type LedgerViewRow, type ReportDocument, type RichCell, type TableColumn } from '../../core/utilities/report-document';
 import { reportCssVars, reportPalette, type ReportThemeMode } from '../../core/utilities/report-theme';
+
+/** Shown when Download PDF is tapped before the current selection has been generated. */
+export const GENERATE_FIRST_MESSAGE = 'Generate the Report first to download!';
 
 /** Statement rows shown per page on screen (the PDF always contains every row). */
 export const PREVIEW_LEDGER_PAGE = 50;
@@ -49,7 +53,7 @@ function delay(ms: number): Promise<void> {
 
 @Component({
   selector: 'app-reports',
-  imports: [PageHeaderComponent, SelectComponent, DateFieldComponent],
+  imports: [PageHeaderComponent, SelectComponent, DateFieldComponent, SnackbarComponent],
   templateUrl: './reports.component.html',
   styleUrl: './reports.component.scss',
 })
@@ -112,6 +116,17 @@ export class ReportsComponent implements OnInit {
   /** True when the shown report no longer matches the selected period or the data changed. */
   readonly stale = computed(() => !!this.report() && this.generatedFor() !== this.selectionKey());
 
+  /**
+   * Set by a successful Generate, cleared by any change to the selection: the
+   * PDF is only offered for a report generated for exactly what is selected.
+   */
+  private readonly generatedForSelection = signal(false);
+  readonly canDownload = computed(() => this.generatedForSelection() && !!this.report() && !this.stale());
+
+  /** At most one snackbar; a new id restarts its timer. */
+  readonly snackbar = signal<{ id: number; text: string } | null>(null);
+  private snackbarId = 0;
+
   readonly ledgerRows = computed<LedgerViewRow[]>(() => {
     const block = this.document()?.sections.flatMap((s) => s.blocks).find((b) => b.type === 'ledger');
     return block && block.type === 'ledger' ? block.rows : [];
@@ -164,7 +179,11 @@ export class ReportsComponent implements OnInit {
   }
 
   update(patch: Partial<ReportPeriodSelection>): void {
-    this.selection.update((s) => ({ ...s, ...patch }));
+    const current = this.selection();
+    const changed = (Object.keys(patch) as (keyof ReportPeriodSelection)[]).some((k) => patch[k] !== current[k]);
+    if (!changed) return;
+    this.selection.set({ ...current, ...patch });
+    this.generatedForSelection.set(false);
     this.message.set(null);
   }
 
@@ -195,6 +214,8 @@ export class ReportsComponent implements OnInit {
       if (wait > 0) await delay(wait);
       this.report.set(report);
       this.generatedFor.set(key);
+      this.generatedForSelection.set(true);
+      this.dismissSnackbar();
       this.ledgerPage.set(0);
       setTimeout(() => this.reportEl()?.nativeElement.scrollIntoView({ behavior: 'smooth', block: 'start' }));
       return true;
@@ -209,8 +230,9 @@ export class ReportsComponent implements OnInit {
 
   async download(): Promise<void> {
     if (this.busy() !== null) return;
-    if (!this.report() || this.stale()) {
-      if (!(await this.generate())) return;
+    if (!this.canDownload()) {
+      this.snackbar.set({ id: ++this.snackbarId, text: GENERATE_FIRST_MESSAGE });
+      return;
     }
     const report = this.report();
     if (!report) return;
@@ -229,6 +251,10 @@ export class ReportsComponent implements OnInit {
     } finally {
       this.busy.set(null);
     }
+  }
+
+  dismissSnackbar(): void {
+    this.snackbar.set(null);
   }
 
   setLedgerPage(page: number): void {

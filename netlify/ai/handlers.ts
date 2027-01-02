@@ -90,7 +90,6 @@ export function readBackendEnv(source: Record<string, string | undefined>): AiBa
     credentialSecret: source['AI_CREDENTIAL_SECRET'],
     timeoutMs: Number.isFinite(timeout) && timeout >= 1000 ? timeout : 9000,
     models: {
-      openai: source['AI_OPENAI_MODEL']?.trim() || 'gpt-4.1-mini',
       gemini: source['AI_GEMINI_MODEL']?.trim() || 'gemini-flash-latest',
       anthropic: source['AI_ANTHROPIC_MODEL']?.trim() || 'claude-haiku-4-5-20251001',
     },

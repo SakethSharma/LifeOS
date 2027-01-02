@@ -26,6 +26,53 @@
   padding-left: 2.25rem;
 }
 
+.search-placeholder {
+  position: absolute;
+  top: 0;
+  right: 2.5rem;
+  bottom: 0;
+  left: 2.25rem;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 0.875rem;
+  pointer-events: none;
+}
+
+.search-placeholder[hidden] {
+  display: none;
+}
+
+.search-placeholder-text {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Slides to the end, pauses, slides back: the whole text is readable over time. */
+.search-placeholder-text.scrolling {
+  animation: search-placeholder-marquee var(--marquee-duration, 6s) ease-in-out infinite alternate;
+}
+
+@keyframes search-placeholder-marquee {
+  0%,
+  20% {
+    transform: translateX(0);
+  }
+
+  80%,
+  100% {
+    transform: translateX(calc(-1 * var(--marquee-shift, 0px)));
+  }
+}
+
+/* Reduced motion: no sliding; it jumps between the start and the end instead. */
+@media (prefers-reduced-motion: reduce) {
+  .search-placeholder-text.scrolling {
+    animation-timing-function: steps(1, end);
+  }
+}
+
 .search-input::-webkit-search-cancel-button {
   display: none;
 }

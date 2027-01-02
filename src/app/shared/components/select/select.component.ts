@@ -18,6 +18,8 @@ import { BackButtonService } from "../../../core/services/back-button.service";
 export interface SelectOption {
   value: string;
   label: string;
+  /** Optional secondary text (smaller, muted) after the label, e.g. a date range. The label then ellipsizes. */
+  detail?: string;
 }
 
 let nextId = 0;
@@ -60,9 +62,9 @@ export class SelectComponent implements OnDestroy {
     maxHeight: number;
   }>({ left: 0, width: 0, top: 0, bottom: null, maxHeight: 280 });
 
-  selectedLabel = computed(
-    () => this.options().find((o) => o.value === this.value())?.label ?? "",
-  );
+  selectedOption = computed(() => this.options().find((o) => o.value === this.value()) ?? null);
+
+  selectedLabel = computed(() => this.selectedOption()?.label ?? "");
 
   private ignoreClickUntil = 0;
 
@@ -170,6 +172,9 @@ export class SelectComponent implements OnDestroy {
   }
 
   choose(option: SelectOption): void {
+    // When the select sits inside a <label>, the option's click bubbles to the
+    // label, which clicks the trigger again and would reopen the list.
+    this.ignoreClickUntil = Date.now() + 400;
     this.valueChange.emit(option.value);
     this.close();
     this.trigger()?.nativeElement.focus();

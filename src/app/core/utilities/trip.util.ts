@@ -66,6 +66,46 @@ export function tripContains(trip: Trip, date: string, time?: string): boolean {
   return endOfDayMs(date) >= start && (end === null || localDateTimeMs(date) <= end);
 }
 
+// ---- No overlapping trips ------------------------------------------------------------
+
+export type TripDates = Pick<Trip, 'startDate' | 'startTime' | 'endDate' | 'endTime'>;
+
+/**
+ * The boundary rule: trips may never share a moment. Each trip covers its
+ * tripInterval — bounds inclusive, a whole day at either end when no time is
+ * set, and no end at all while it has no end date. So the next trip must
+ * start after the previous one ends: on the following day, or later on the
+ * same day when both times are set (ends 10:00, next starts 10:01). Trips
+ * that merely touch (one ends the moment the next starts) overlap.
+ */
+export function tripsOverlap(a: TripDates, b: TripDates): boolean {
+  const x = tripInterval(a);
+  const y = tripInterval(b);
+  return x.start <= (y.end ?? Infinity) && y.start <= (x.end ?? Infinity);
+}
+
+/** Existing trips the given dates would overlap (the trip being edited excluded), earliest first. */
+export function findOverlappingTrips(trips: readonly Trip[], dates: TripDates, excludeId?: string): Trip[] {
+  return trips
+    .filter((t) => t.id !== excludeId && tripsOverlap(dates, t))
+    .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.title.localeCompare(b.title));
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "2026-12-17" → "17-Dec-26" (empty for invalid input). */
+export function formatDayMonShortYear(date: string | undefined | null): string {
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '';
+  const d = parseDate(date);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getDate()).padStart(2, '0')}-${SHORT_MONTHS[d.getMonth()]}-${String(d.getFullYear() % 100).padStart(2, '0')}`;
+}
+
+/** "17-Dec-26 → 20-Dec-26", or "17-Dec-26 → Present" for a trip with no end date. */
+export function formatTripRange(trip: Pick<Trip, 'startDate' | 'endDate'>): string {
+  return `${formatDayMonShortYear(trip.startDate)} → ${trip.endDate ? formatDayMonShortYear(trip.endDate) : 'Present'}`;
+}
+
 export type AutoTripResult =
   | { kind: 'none' }
   | { kind: 'single'; trip: Trip }

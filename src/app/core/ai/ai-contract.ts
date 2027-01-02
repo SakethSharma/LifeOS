@@ -9,10 +9,10 @@
  */
 
 /** Cloud providers reached through the LifeOS AI backend with the user's own key. */
-export type AiProviderId = 'openai' | 'gemini' | 'anthropic';
+export type AiProviderId = 'gemini' | 'anthropic';
 
 /** Display order everywhere in the app. */
-export const AI_PROVIDER_IDS: readonly AiProviderId[] = ['openai', 'gemini', 'anthropic'];
+export const AI_PROVIDER_IDS: readonly AiProviderId[] = ['gemini', 'anthropic'];
 
 /**
  * Ollama runs on the user's own computer, so the app talks to it directly and
@@ -33,7 +33,6 @@ export type AiAttachmentKind = 'image' | 'pdf';
  * calling a provider, and the app uses it to explain limits up front.
  */
 export const AI_PROVIDER_CAPABILITIES: Record<AiProviderId, { attachments: readonly AiAttachmentKind[] }> = {
-  openai: { attachments: ['image', 'pdf'] },
   gemini: { attachments: ['image', 'pdf'] },
   anthropic: { attachments: ['image', 'pdf'] },
 };
@@ -201,7 +200,7 @@ export interface AiConnectSuccess {
   provider: AiProviderId;
   /** Opaque, server-encrypted credential. Only the LifeOS backend can open it. */
   credential: string;
-  /** Masked hint for display, e.g. "sk-••••••••wxyz". */
+  /** Masked hint for display, e.g. "sk-ant-••••••••wxyz". */
   keyHint: string;
   /**
    * True when the provider accepted the key. False when the check couldn't
@@ -288,7 +287,7 @@ export function isAiErrorCode(value: unknown): value is AiErrorCode {
 
 /**
  * Masks an API key for display: keeps a short known, non-secret prefix
- * ("sk-", "sk-ant-", "AIza") and the last four characters. Never returns more than 4 characters of the
+ * ("sk-ant-", "AIza") and the last four characters. Never returns more than 4 characters of the
  * secret part, and nothing at all for very short input.
  */
 export function maskApiKey(apiKey: string): string {
@@ -299,7 +298,7 @@ export function maskApiKey(apiKey: string): string {
     return dots;
   }
 
-  const prefixMatch = /^(sk-ant-|sk-proj-|sk-|AIza)/.exec(key);
+  const prefixMatch = /^(sk-ant-|AIza)/.exec(key);
   const prefix = prefixMatch ? prefixMatch[1] : '';
 
   return `${prefix}${dots}${key.slice(-4)}`;
@@ -312,7 +311,7 @@ export function maskApiKey(apiKey: string): string {
  * apps or .env files often brings along characters that are invisible in an
  * input but make the provider reject the key: zero-width spaces, a byte-order
  * mark, non-breaking spaces, surrounding quotes, a "Bearer " prefix or a
- * "OPENAI_API_KEY=" prefix. Only those wrappers are removed; the key's own
+ * "GEMINI_API_KEY=" prefix. Only those wrappers are removed; the key's own
  * characters are never altered.
  */
 export function normalizeApiKeyInput(raw: string): string {
@@ -338,6 +337,5 @@ export function normalizeApiKeyInput(raw: string): string {
 export function detectKeyProvider(key: string): AiProviderId | null {
   if (/^sk-ant-/.test(key)) return 'anthropic';
   if (/^AIza[0-9A-Za-z_-]{20,}$/.test(key)) return 'gemini';
-  if (/^sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}/.test(key)) return 'openai';
   return null;
 }

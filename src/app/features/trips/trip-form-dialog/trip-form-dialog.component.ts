@@ -1,6 +1,6 @@
 import { Component, OnDestroy, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { TripService } from '../../../core/services/trip.service';
+import { TripOverlapError, TripService } from '../../../core/services/trip.service';
 import { SettingsService } from '../../../core/services/settings.service';
 import { BackButtonService } from '../../../core/services/back-button.service';
 import type { DenominationCount } from '../../../core/models/transaction.model';
@@ -9,7 +9,7 @@ import { generateId } from '../../../core/repositories/transaction.repository';
 import { toDateString } from '../../../core/utilities/format.util';
 import { denominationMismatch } from '../../../core/utilities/denomination.util';
 import { roundMoney } from '../../../core/utilities/money.util';
-import { formatTripDate, itineraryDateBounds, itineraryOutOfRange } from '../../../core/utilities/trip.util';
+import { formatTripDate, formatTripRange, itineraryDateBounds, itineraryOutOfRange } from '../../../core/utilities/trip.util';
 import { DateFieldComponent } from '../../../shared/components/date-field/date-field.component';
 import { TimeFieldComponent } from '../../../shared/components/time-field/time-field.component';
 import { DenominationInputComponent } from '../../../shared/components/denomination-input/denomination-input.component';
@@ -57,6 +57,24 @@ export class TripFormDialogComponent implements OnInit, OnDestroy {
   saveError = signal<string | null>(null);
 
   formatDate = formatTripDate;
+  formatRange = formatTripRange;
+
+  /**
+   * Trips these dates overlap, set when a save is refused; non-null keeps the
+   * conflict dialog open. The list shown is live (below), so it updates as
+   * conflicting trips are adjusted — but only a new save decides.
+   */
+  conflicts = signal<Trip[] | null>(null);
+  /** The conflicting trip being edited from the conflict dialog ("Adjust"). */
+  adjusting = signal<Trip | null>(null);
+  liveConflicts = computed(() =>
+    this.conflicts()
+      ? this.tripService.overlapsFor(
+          { startDate: this.startDate(), startTime: this.startTime() || undefined, endDate: this.endDate() || undefined, endTime: this.endDate() ? this.endTime() || undefined : undefined },
+          this.trip()?.id,
+        )
+      : [],
+  );
 
   /** Dates itinerary stops may use; follows the start/end date as they change. */
   itineraryBounds = computed(() => itineraryDateBounds(this.startDate(), this.endDate()));
@@ -100,7 +118,23 @@ export class TripFormDialogComponent implements OnInit, OnDestroy {
   }
 
   close(): void {
-    if (!this.saving()) this.closed.emit();
+    if (this.saving()) return;
+    // Android Back / the overlay: step out of the conflict dialog first.
+    if (this.conflicts()) {
+      this.conflicts.set(null);
+      return;
+    }
+    this.closed.emit();
+  }
+
+  /** "Change My Dates": back to this form to pick other dates. */
+  dismissConflicts(): void {
+    this.conflicts.set(null);
+  }
+
+  /** "Try Again" after adjusting: a full save, so every check (overlaps included) runs again. */
+  retry(): void {
+    void this.save();
   }
 
   // ---- Members ----------------------------------------------------------------------
@@ -215,13 +249,26 @@ export class TripFormDialogComponent implements OnInit, OnDestroy {
       details: this.details().trim() || undefined,
     };
 
+    // No two trips may overlap: show every conflict and let the user adjust them.
+    const conflicts = this.tripService.overlapsFor(data, existing?.id);
+    if (conflicts.length) {
+      this.conflicts.set(conflicts);
+      return;
+    }
+
     this.saving.set(true);
     this.saveError.set(null);
     try {
       const result = existing ? await this.tripService.update(existing.id, data) : await this.tripService.create(data);
       this.saving.set(false);
+      this.conflicts.set(null);
       this.saved.emit(result);
     } catch (err) {
+      if (err instanceof TripOverlapError) {
+        this.saving.set(false);
+        this.conflicts.set(err.conflicts);
+        return;
+      }
       console.error('Saving the trip failed', err);
       this.saveError.set('The trip could not be saved. Please try again.');
       this.saving.set(false);

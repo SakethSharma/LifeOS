@@ -2,11 +2,24 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import type { NewTrip, Trip, TripAccount, TripAiSummary, TripBalanceEntry } from '../models/trip.model';
 import { TripRepository } from '../repositories/trip.repository';
 import { TransactionService } from './transaction.service';
-import { computeTripFinancials, sortTripsForDisplay, tripLifecycle, validateTransfer } from '../utilities/trip.util';
-import type { TripFinancials, TripLifecycle } from '../utilities/trip.util';
+import { computeTripFinancials, findOverlappingTrips, formatTripRange, sortTripsForDisplay, tripLifecycle, validateTransfer } from '../utilities/trip.util';
+import type { TripDates, TripFinancials, TripLifecycle } from '../utilities/trip.util';
 import { currentTimeString, toDateString } from '../utilities/format.util';
 import { cleanDenominations } from '../utilities/denomination.util';
 import type { DenominationCount } from '../models/transaction.model';
+
+/** Saving would make trips overlap (see tripsOverlap). Carries every conflicting trip. */
+export class TripOverlapError extends Error {
+  constructor(readonly conflicts: Trip[]) {
+    super(
+      `These dates overlap ${conflicts.map((t) => `"${t.title}" (${formatTripRange(t)})`).join(', ')}. ` +
+        'Trips can\'t overlap: change the dates first.',
+    );
+    this.name = 'TripOverlapError';
+  }
+}
+
+const DATE_FIELDS: (keyof Trip)[] = ['startDate', 'startTime', 'endDate', 'endTime'];
 
 /**
  * Trips and their balance ledger. A trip's spending is never stored twice:
@@ -93,13 +106,34 @@ export class TripService {
       .sort((a, b) => `${b.date}${b.time ?? ''}${b.createdAt}`.localeCompare(`${a.date}${a.time ?? ''}${a.createdAt}`));
   }
 
+  /** Trips these dates would overlap (the trip with `excludeId` — the one being edited — left out). */
+  overlapsFor(dates: TripDates, excludeId?: string): Trip[] {
+    return findOverlappingTrips(this._trips(), dates, excludeId);
+  }
+
+  /**
+   * Every way of saving trip dates goes through here (create, edit, reopen),
+   * against the stored trips, so overlaps can't slip in by another route.
+   */
+  private async assertNoOverlap(dates: TripDates, excludeId?: string): Promise<void> {
+    if (!this._loaded()) await this.loadAll();
+    const conflicts = this.overlapsFor(dates, excludeId);
+    if (conflicts.length) throw new TripOverlapError(conflicts);
+  }
+
   async create(data: NewTrip): Promise<Trip> {
+    await this.assertNoOverlap(data);
     const trip = await this.repo.add(normalize(data));
     this._trips.update((list) => [...list, trip]);
     return trip;
   }
 
   async update(id: string, data: Partial<Trip>): Promise<Trip> {
+    // Only date changes are checked, so unrelated edits (memories, balances…) never fail.
+    if (DATE_FIELDS.some((k) => k in data)) {
+      if (!this._loaded()) await this.loadAll();
+      await this.assertNoOverlap({ ...this.require(id), ...data }, id);
+    }
     const trip = await this.repo.update(id, normalize(data));
     this.replace(trip);
     return trip;

@@ -13,11 +13,25 @@
     <input
       type="search"
       class="form-control search-input"
-      placeholder="Search description, amount, notes, merchant, trip…"
-      aria-label="Search transactions"
+      [attr.aria-label]="'Search transactions: ' + searchPlaceholder"
       [ngModel]="searchInput()"
       (ngModelChange)="onSearch($event)"
     />
+
+    <!--
+      The placeholder, drawn over the empty field. When it's wider than the
+      field (phones), it slides across so all of it can be read; typing hides it.
+    -->
+    <div #placeholderBox class="search-placeholder" [hidden]="!!searchInput()" aria-hidden="true">
+      <span
+        #placeholderText
+        class="search-placeholder-text"
+        [class.scrolling]="placeholderShift() > 0"
+        [style.--marquee-shift.px]="placeholderShift()"
+        [style.--marquee-duration.s]="placeholderDuration()"
+        >{{ searchPlaceholder }}</span
+      >
+    </div>
 
     @if (searchInput()) {
       <button type="button" class="search-clear" aria-label="Clear search" (click)="clearSearch()">
@@ -272,7 +286,7 @@
             type="checkbox"
             role="switch"
             [checked]="draft().tripFilterEnabled"
-            (change)="setDraft({ tripFilterEnabled: $any($event.target).checked })"
+            (change)="setTripFilter($any($event.target).checked)"
             aria-label="Filter by trip"
           />
           <span class="switch-track" aria-hidden="true"></span>
@@ -283,14 +297,13 @@
         @if (trips().length === 0) {
           <p class="notice">No trips yet. Create one on the Trips page.</p>
         } @else {
-          <p class="drawer-hint">Show transactions from the selected trips.</p>
-          <div class="chip-list">
-            @for (t of trips(); track t.id) {
-              <button type="button" class="chip" [attr.aria-pressed]="isIn('tripIds', t.id)" (click)="toggleIn('tripIds', t.id)">
-                {{ t.title }}
-              </button>
-            }
-          </div>
+          <p class="drawer-hint">All trip transactions, newest first. Pick a trip to see only its transactions.</p>
+          <app-select
+            [options]="tripOptions()"
+            [value]="draft().tripIds.length ? draft().tripIds[0] : ''"
+            (valueChange)="selectTrip($event)"
+            ariaLabel="Trip"
+          />
         }
       } @else {
         <p class="drawer-hint">Off: transactions with and without a trip are shown.</p>

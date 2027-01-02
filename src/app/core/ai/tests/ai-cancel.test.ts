@@ -138,7 +138,7 @@ test('backend client: Stop aborts the fetch and reports CANCELLED (not TIMEOUT o
   const client = new AiBackendClient({ baseUrl: '', isOnline: () => true, fetch: hangingFetch(seen) });
   const cancel = new AbortController();
 
-  const pending = codeOf(client.chat({ provider: 'openai', history: [], message: 'Hi', context: null }, 'cred', cancel.signal));
+  const pending = codeOf(client.chat({ provider: 'gemini', history: [], message: 'Hi', context: null }, 'cred', cancel.signal));
   await new Promise((r) => setTimeout(r, 5));
   cancel.abort();
 
@@ -152,7 +152,7 @@ test('backend client: an already-stopped request is never sent', async () => {
   const cancel = new AbortController();
   cancel.abort();
 
-  assert.equal(await codeOf(client.extract({ provider: 'openai', task: 'salary_document', blocks: [] }, 'c', cancel.signal)), 'CANCELLED');
+  assert.equal(await codeOf(client.extract({ provider: 'gemini', task: 'salary_document', blocks: [] }, 'c', cancel.signal)), 'CANCELLED');
   assert.equal(called, false);
 });
 
@@ -162,7 +162,7 @@ test('backend client: timeouts are still reported as TIMEOUT when a cancel signa
   // Node doesn't keep the process alive for AbortSignal.timeout alone (browsers don't need this).
   const keepAlive = setTimeout(() => {}, 1000);
 
-  assert.equal(await codeOf(client.chat({ provider: 'openai', history: [], message: 'Hi', context: null }, 'c', new AbortController().signal)), 'TIMEOUT');
+  assert.equal(await codeOf(client.chat({ provider: 'gemini', history: [], message: 'Hi', context: null }, 'c', new AbortController().signal)), 'TIMEOUT');
   clearTimeout(keepAlive);
 });
 
@@ -200,7 +200,7 @@ test('manager: Stop reaches Ollama and the cloud backend alike; a cancelled requ
   const hanging = hangingFetch(seen);
   const fetchImpl = (async (url: string, init: RequestInit) => {
     if (url.endsWith('/connect')) {
-      return json(200, { success: true, provider: 'openai', credential: 'sealed', keyHint: 'h', verified: true });
+      return json(200, { success: true, provider: 'gemini', credential: 'sealed', keyHint: 'h', verified: true });
     }
     if (url.endsWith('/api/tags')) return json(200, { models: [{ name: 'llama3.2:latest' }] });
     return hanging(url, init);
@@ -215,10 +215,10 @@ test('manager: Stop reaches Ollama and the cloud backend alike; a cancelled requ
     () => new Date(),
     new OllamaClient({ fetch: fetchImpl }),
   );
-  await manager.saveKey('openai', 'sk-test-key-00000000000000');
+  await manager.saveKey('gemini', 'AIzaTestKey00000000000000000');
   await manager.saveOllama('http://localhost:11434', 'llama3.2:latest');
 
-  for (const provider of ['openai', 'ollama'] as const) {
+  for (const provider of ['gemini', 'ollama'] as const) {
     manager.setActiveProvider(provider);
     const cancel = new AbortController();
     const pending = codeOf(manager.chat([], 'Hi', null, [], cancel.signal));

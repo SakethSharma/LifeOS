@@ -4,9 +4,10 @@ import { getProviderInfo } from '../../../../core/ai/ai-provider-guides';
 import { clampStep, stepAfterSwipe } from './carousel-navigation';
 
 /**
- * Step-by-step "get an API key" guide for the selected provider. Pictures are
- * schematic (drawn with CSS, no real screenshots or keys), and every step has
- * full text, so the guide works with images unavailable or a screen reader.
+ * Visual-first "get an API key" guide for the selected provider: each step is
+ * a picture and a short title, sized so a step plus Previous/Next fits one
+ * phone screen. Pictures are schematic (drawn with CSS, no real screenshots or
+ * keys); the title carries the step for screen readers.
  */
 @Component({
   selector: 'app-ai-setup-carousel',
@@ -15,7 +16,7 @@ import { clampStep, stepAfterSwipe } from './carousel-navigation';
   styleUrl: './ai-setup-carousel.component.scss',
 })
 export class AiSetupCarouselComponent {
-  provider = input<AiProviderId>('openai');
+  provider = input<AiProviderId>('gemini');
 
   info = computed(() => getProviderInfo(this.provider()));
   steps = computed(() => this.info().steps);

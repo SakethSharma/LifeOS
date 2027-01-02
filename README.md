@@ -58,11 +58,11 @@ date.
 ## AI setup (bring your own key)
 
 AI Insights and the salary document reader use the user's own API keys for the
-**OpenAI API**, the **Google Gemini API**, and/or the **Anthropic Claude API**,
-or **Ollama** running on the user's own computer (no key, no per-request
-charges). LifeOS ships no shared key and never pays for AI usage. ChatGPT,
-Claude, and Gemini app subscriptions are separate products and don't include
-API access.
+**Google Gemini API** and/or the **Anthropic Claude API**, or **Ollama** running
+on the user's own computer (no key, no per-request charges). LifeOS ships no
+shared key and never pays for AI usage. Claude and Gemini app subscriptions are
+separate products and don't include API access. Users only ever configure their
+provider key; the AI service address and its access code are internal.
 
 Users can connect several providers (each keeps its own key) and choose which
 one answers. A failed request is never silently retried through another
@@ -71,7 +71,7 @@ provider.
 ### How it works
 
 ```
-App (browser / Android)  ──HTTPS──▶  LifeOS AI backend (Netlify Functions)  ──▶  OpenAI / Gemini / Anthropic
+App (browser / Android)  ──HTTPS──▶  LifeOS AI backend (Netlify Functions)  ──▶  Gemini / Anthropic
                                      netlify/functions/ai.mts
 ```
 
@@ -144,21 +144,11 @@ Browser limits, which LifeOS can't work around:
   `llama3.2-vision`). Ollama can't read PDFs, and LifeOS says so before
   sending anything.
 
-### ChatGPT
-
-ChatGPT is shown as information only. Its subscriptions (Go, Plus, Pro) don't
-include API access. OpenAI's "Sign in with ChatGPT" (announced in September
-2026) is limited to approved launch partners, and there's no self-serve way
-for an app like LifeOS to use a subscription. LifeOS never asks for ChatGPT
-passwords, cookies, or session tokens. To use OpenAI models, add an OpenAI API
-key.
-
 ### Netlify environment variables
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `AI_CREDENTIAL_SECRET` | **Yes** | At least 32 random characters. Encrypts users' keys. Generate one with `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`. Never commit it. |
-| `AI_OPENAI_MODEL` | No | Defaults to `gpt-4.1-mini`. |
 | `AI_GEMINI_MODEL` | No | Defaults to `gemini-flash-latest` (Google's alias for the current Flash model). |
 | `AI_ANTHROPIC_MODEL` | No | Defaults to `claude-haiku-4-5-20251001`. |
 | `AI_PROVIDER_TIMEOUT_MS` | No | Defaults to `9000`, which keeps provider calls inside Netlify's default 10-second function limit. Raise it only if your site's function timeout is higher. |
@@ -201,17 +191,13 @@ backend by a relative path, and it can't use the password-protected website
 either (its `/api/ai/*` routes answer the app with a login page). The app uses
 the **API-only site** below.
 
-How the app learns the address (first match wins):
+The AI service address is internal configuration: the app uses
+`https://lifeos-ssv-api.netlify.app` (`src/app/core/ai/ai-backend.config.ts`).
+`LIFEOS_AI_BACKEND_URL` (a public `https://` origin) can override it at build
+time. The API site's access code is compiled in from `LIFEOS_AI_ACCESS_CODE`
+(see below). Users never see or enter either; they only add their provider key.
 
-1. **Entered on the phone**: Info → AI → Backend access → AI service address.
-   Takes effect immediately; no rebuild needed.
-2. **Compiled in**: `LIFEOS_AI_BACKEND_URL` (a public `https://` origin, not a
-   secret) from the environment or the git-ignored `.env`, used by
-   `npm run build:android`; the APK workflow passes the repository variable of
-   the same name.
-3. Neither: AI shows "AI isn't set up in this app yet" with a button to enter it.
-
-Build the Android app (web build with the address → `cap sync` → APK):
+Build the Android app (web build with the access code → `cap sync` → APK):
 
 ```
 npm run build:android                  # web build + sync only
@@ -232,17 +218,7 @@ is kept for a later release; see
 [docs/sms-import-postponed.md](docs/sms-import-postponed.md).
 
 Don't use plain `npm run build` + `npx cap sync` for the APK: that build has
-no AI address compiled in (it then has to be entered on the phone).
-
-**Check connection** (Info → AI → Backend access) tests each step and names
-the first failure: no address, offline, DNS, TLS certificate, timeout,
-password-protected site, not a LifeOS service, CORS, missing
-`AI_CREDENTIAL_SECRET` / `AI_ACCESS_CODE_SHA256` on the server, missing or
-wrong access code, and finally the provider key (invalid, expired credential,
-quota…). On Android the reachability step uses native HTTP, which reports the
-real network error the web view hides. It sends only the access-code header to
-the configured HTTPS address. "Recent AI requests" lists route, host, status,
-outcome and duration, never headers or bodies.
+no access code compiled in, so the AI service refuses its AI requests.
 
 ### Android AI backend
 
@@ -264,19 +240,21 @@ Both sites rate-limit the AI routes to 30 requests per minute per IP
 the Free plan allows two per project). Over the limit, Netlify answers 429
 and the app shows "Too many requests".
 
-The **owner access code** is a random code only you know. You type it into
-the Android app once (Info → AI → Backend access); it's saved only on that
-phone and sent only to the API site's HTTPS address. It's never part of the
-APK, the repository, GitHub variables or the workflow, and the API site
-stores only its SHA-256. Create one in your own terminal (it's printed there
-once — store it in your password manager):
+The **access code** keeps the API site from being used by anything but the
+LifeOS app. It is compiled into the app at build time from
+`LIFEOS_AI_ACCESS_CODE` (the git-ignored `.env` for `npm run build:android`,
+the repository **secret** of the same name for the APK workflow), so users
+never enter it. It is never committed, and the API site stores only its
+SHA-256. Anything inside an APK can be extracted, so treat it as a usage gate,
+not a secret: server secrets such as `AI_CREDENTIAL_SECRET` never go into the
+app. Create one in your own terminal (it's printed there once):
 
 ```
-node -e "const c=require('crypto');const code=c.randomBytes(32).toString('base64url');console.log('Access code (for the phone): '+code);console.log('AI_ACCESS_CODE_SHA256 (for Netlify): '+c.createHash('sha256').update(code).digest('hex'))"
+node -e "const c=require('crypto');const code=c.randomBytes(32).toString('base64url');console.log('LIFEOS_AI_ACCESS_CODE (for the app build): '+code);console.log('AI_ACCESS_CODE_SHA256 (for Netlify): '+c.createHash('sha256').update(code).digest('hex'))"
 ```
 
 To replace it, generate a new pair, update `AI_ACCESS_CODE_SHA256` on the API
-site, and enter the new code on the phone.
+site and `LIFEOS_AI_ACCESS_CODE` for the build, then ship a new APK.
 
 Setting up the API-only site (once):
 
@@ -298,12 +276,13 @@ Setting up the API-only site (once):
 4. Check it: `curl https://lifeos-ssv-api.netlify.app/api/ai/health` should
    answer `{"success":true,"service":"lifeos-ai","siteRole":"api",…}` with
    `credentialSecretConfigured` and `accessConfigured` both `true`.
-5. Give the app the address: GitHub repository variable
-   `LIFEOS_AI_BACKEND_URL` (for the workflow), `.env` (for
-   `npm run build:android`), or type it on the phone.
-6. On the phone: Info → AI → Backend access → address and access code →
-   Check connection → connect your provider key. Keys saved on the website
-   don't carry over (different secret), so connect the key once in the app.
+5. Give the build the access code: repository secret `LIFEOS_AI_ACCESS_CODE`
+   (for the workflow) and/or `LIFEOS_AI_ACCESS_CODE=…` in `.env` (for
+   `npm run build:android`). The address is already built in; set
+   `LIFEOS_AI_BACKEND_URL` only if the site has a different address.
+6. On the phone: Info → AI Insights → Connect AI to LifeOS → add your provider
+   key. Keys saved on the website don't carry over (different secret), so
+   connect the key once in the app.
 
 ### SMS Transaction Import (Android, `smsImport` flavor) — postponed
 
@@ -364,7 +343,6 @@ listed in `src/app/core/ai/ai-provider-guides.ts`:
 
 | Provider | Billing page | Keys |
 | --- | --- | --- |
-| OpenAI API | https://platform.openai.com/settings/organization/billing/overview | https://platform.openai.com/api-keys |
 | Google Gemini API | https://aistudio.google.com/billing | https://aistudio.google.com/apikey |
 | Anthropic Claude API | https://platform.claude.com/settings/billing | https://platform.claude.com/settings/keys |
 

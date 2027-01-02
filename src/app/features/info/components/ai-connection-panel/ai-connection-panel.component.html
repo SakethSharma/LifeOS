@@ -1,12 +1,4 @@
-<p class="connect-intro">
-  LifeOS uses your own AI: an API key for a cloud provider, or Ollama running
-  on your own computer. You can set up more than one and switch at any time —
-  AI Insights and the salary document reader use the provider selected below.
-</p>
-
-@if (usesBackendAccessCode) {
-  <app-ai-backend-access />
-}
+<p class="connect-intro">Add your AI provider's API key below to start using AI.</p>
 
 <!-- AI Provider -->
 <section class="sub" aria-labelledby="ai-active-title">
@@ -364,26 +356,6 @@
   </details>
 </section>
 
-<!-- ChatGPT (information only) -->
-<section class="sub" aria-labelledby="ai-chatgpt-title">
-  <h4 id="ai-chatgpt-title" class="sub-heading">ChatGPT</h4>
-  <div class="provider-row chatgpt-card">
-    <div class="row-head">
-      <span class="row-name">{{ chatGptInfo.label }}</span>
-      <span class="status-chip none">Not available in LifeOS</span>
-    </div>
-    <p class="row-note">
-      ChatGPT is OpenAI's chat app. Its subscriptions (Go, Plus, Pro) don't include API access, and OpenAI doesn't offer a
-      way for apps like LifeOS to use a ChatGPT subscription. ("Sign in with ChatGPT" is limited to a few approved partner apps.)
-      To use OpenAI models here, add an <strong>OpenAI API</strong> key above — it's billed separately from ChatGPT.
-    </p>
-    <p class="row-note">LifeOS will never ask for your ChatGPT password, cookies or session tokens.</p>
-    <div class="row-actions">
-      <a class="btn btn-secondary btn-sm" [href]="chatGptInfo.siteUrl" target="_blank" rel="noopener noreferrer">Open ChatGPT ↗</a>
-    </div>
-  </div>
-</section>
-
 <!-- API Key Setup -->
 <section class="sub" aria-labelledby="ai-setup-title">
   <h4 id="ai-setup-title" class="sub-heading">API Key Setup</h4>
@@ -396,8 +368,8 @@
   <h4 id="ai-billing-title" class="sub-heading">Usage and Billing Help</h4>
   <p class="sub-hint">
     AI usage is provided through your selected AI provider. Usage limits and
-    charges, if any, are controlled by that provider and your account. ChatGPT,
-    Claude, and Gemini app subscriptions don't include API usage.
+    charges, if any, are controlled by that provider and your account. Claude
+    and Gemini app subscriptions don't include API usage.
   </p>
 
   <ul class="billing-list">
@@ -412,8 +384,7 @@
 </section>
 
 <p class="fine-print">
-  Each key is checked with its provider, then encrypted by the LifeOS AI
-  service. This device keeps only the encrypted versions and shows just the
+  Each key is checked with its provider, then encrypted by LifeOS. This device keeps only the encrypted versions and shows just the
   last four characters. Remove a key any time. Cloud providers receive the
   question and a summary of your LifeOS numbers you send them; Ollama keeps
   them on the computer it runs on. AI answers are suggestions, not

@@ -210,7 +210,7 @@
         <p class="feature-desc">Record income and expenses with categories, payment modes and notes. Search, filter and share receipts.</p>
       </a>
 
-      <a class="feature-card" routerLink="/dashboard">
+      <a class="feature-card" routerLink="/dashboard" [fragment]="incomeExpensesFragment">
         <div class="feature-icon feature-icon-green"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18" /><path d="M18 17V9" /><path d="M13 17V5" /><path d="M8 17v-3" /></svg></div>
         <h3 class="feature-title">Interactive Analytics</h3>
         <p class="feature-desc">See income against expenses over time and where your money goes by category, for any date range.</p>
@@ -228,7 +228,7 @@
         <p class="feature-desc">Ask questions about your spending using your own AI provider key, or a local model with Ollama.</p>
       </a>
 
-      <a class="feature-card" routerLink="/info">
+      <a class="feature-card" routerLink="/info" [fragment]="privacyFragment">
         <div class="feature-icon feature-icon-purple"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg></div>
         <h3 class="feature-title">Local-First Privacy</h3>
         <p class="feature-desc">Your records are stored on this device. Nothing is uploaded unless you use AI, and you choose what to ask.</p>
@@ -244,7 +244,7 @@
 
   <!-- Privacy & app details now live on the Info page -->
   <p class="info-link-row">
-    <a routerLink="/info">How LifeOS handles your data &amp; AI →</a>
+    <a routerLink="/info" [fragment]="aiInfoFragment">How LifeOS handles your data &amp; AI →</a>
   </p>
 
   <!-- Footer -->

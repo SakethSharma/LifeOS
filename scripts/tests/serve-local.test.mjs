@@ -13,7 +13,7 @@ import { createLocalServer } from '../serve-local.mjs';
 import { readBackendEnv } from '../../netlify/ai/handlers.ts';
 
 const SECRET = 'local-test-secret-that-is-long-enough-1234567890';
-const FAKE_KEY = 'sk-proj-LOCALTESTKEY0000000000abcd';
+const FAKE_KEY = 'sk-ant-api03-LOCALTESTKEY0000000000abcd';
 
 let server;
 let base;
@@ -113,7 +113,7 @@ test('static: POST to an app page is 405 (only /api/ai/* accepts POST)', async (
 
 test('api: connect with an empty key → NOT_CONFIGURED, provider never called', async () => {
   providerCalls = [];
-  const res = await post('/api/ai/connect', { provider: 'openai', apiKey: '' });
+  const res = await post('/api/ai/connect', { provider: 'anthropic', apiKey: '' });
 
   assert.equal(res.status, 400);
   assert.deepEqual(await res.json(), { success: false, errorCode: 'NOT_CONFIGURED' });
@@ -124,43 +124,43 @@ test('api: connect with a key the provider rejects → INVALID_KEY (401), no pro
   providerCalls = [];
   providerReply = () => new Response(JSON.stringify({ error: { message: 'Incorrect API key SECRET-PROVIDER-DETAIL' } }), { status: 401 });
 
-  const res = await post('/api/ai/connect', { provider: 'openai', apiKey: FAKE_KEY });
+  const res = await post('/api/ai/connect', { provider: 'anthropic', apiKey: FAKE_KEY });
   const text = await res.text();
 
   assert.equal(res.status, 401);
   assert.deepEqual(JSON.parse(text), { success: false, errorCode: 'INVALID_KEY' });
   assert.ok(!text.includes('SECRET-PROVIDER-DETAIL') && !text.includes(FAKE_KEY));
-  assert.equal(providerCalls[0].url, 'https://api.openai.com/v1/models', 'the real handler made the provider check');
+  assert.equal(providerCalls[0].url, 'https://api.anthropic.com/v1/models?limit=1', 'the real handler made the provider check');
 });
 
 test('api: connect → test → chat → extract all reach their handlers; credential header passes through', async () => {
   providerReply = (url) =>
-    url.endsWith('/models')
+    url.includes('/v1/models')
       ? new Response(JSON.stringify({ data: [] }), { status: 200 })
-      : new Response(JSON.stringify({ choices: [{ message: { content: 'From the provider' } }] }), { status: 200 });
+      : new Response(JSON.stringify({ content: [{ type: 'text', text: 'From the provider' }] }), { status: 200 });
 
-  const connect = await post('/api/ai/connect', { provider: 'openai', apiKey: FAKE_KEY });
+  const connect = await post('/api/ai/connect', { provider: 'anthropic', apiKey: FAKE_KEY });
   const connected = await connect.json();
   assert.equal(connect.status, 200);
-  assert.equal(connected.keyHint, 'sk-proj-••••••••abcd');
+  assert.equal(connected.keyHint, 'sk-ant-••••••••abcd');
   assert.ok(!JSON.stringify(connected).includes(FAKE_KEY), 'raw key never returned');
 
   const auth = { 'x-lifeos-ai-credential': connected.credential };
 
-  const testRes = await post('/api/ai/test', { provider: 'openai' }, auth);
+  const testRes = await post('/api/ai/test', { provider: 'anthropic' }, auth);
   assert.equal(testRes.status, 200);
 
-  const chat = await post('/api/ai/chat', { provider: 'openai', history: [], message: 'Hi', context: null }, auth);
-  assert.deepEqual(await chat.json(), { success: true, provider: 'openai', message: 'From the provider' });
+  const chat = await post('/api/ai/chat', { provider: 'anthropic', history: [], message: 'Hi', context: null }, auth);
+  assert.deepEqual(await chat.json(), { success: true, provider: 'anthropic', message: 'From the provider' });
 
   const extract = await post(
     '/api/ai/extract',
-    { provider: 'openai', task: 'salary_document', blocks: [{ type: 'text', text: 'Basic 50000' }] },
+    { provider: 'anthropic', task: 'salary_document', blocks: [{ type: 'text', text: 'Basic 50000' }] },
     auth,
   );
   assert.equal(extract.status, 200);
 
-  const noCredential = await post('/api/ai/test', { provider: 'openai' });
+  const noCredential = await post('/api/ai/test', { provider: 'anthropic' });
   assert.equal((await noCredential.json()).errorCode, 'NOT_CONFIGURED');
 });
 
@@ -207,18 +207,18 @@ test('api: Google Gemini connects and chats through the local server like the ot
   assert.ok(providerCalls.every((c) => c.url.startsWith('https://generativelanguage.googleapis.com/') && !c.url.includes(geminiKey)));
 
   // The Gemini credential is refused for another provider, even through the local server.
-  const crossed = await post('/api/ai/chat', { provider: 'openai', message: 'Hi' }, { 'x-lifeos-ai-credential': connected.credential });
+  const crossed = await post('/api/ai/chat', { provider: 'anthropic', message: 'Hi' }, { 'x-lifeos-ai-credential': connected.credential });
   assert.equal((await crossed.json()).errorCode, 'INVALID_KEY');
 });
 
 test('api: billing errors pass through the local server as clean codes', async () => {
   providerReply = (url) =>
-    url.endsWith('/models')
+    url.includes('/v1/models')
       ? new Response(JSON.stringify({ data: [] }), { status: 200 })
-      : new Response(JSON.stringify({ error: { code: 'insufficient_quota', message: 'You exceeded your current quota DETAIL' } }), { status: 429 });
+      : new Response(JSON.stringify({ type: 'error', error: { type: 'billing_error', message: 'Your credit balance is too low DETAIL' } }), { status: 402 });
 
-  const connected = await (await post('/api/ai/connect', { provider: 'openai', apiKey: FAKE_KEY })).json();
-  const chat = await post('/api/ai/chat', { provider: 'openai', message: 'Hi' }, { 'x-lifeos-ai-credential': connected.credential });
+  const connected = await (await post('/api/ai/connect', { provider: 'anthropic', apiKey: FAKE_KEY })).json();
+  const chat = await post('/api/ai/chat', { provider: 'anthropic', message: 'Hi' }, { 'x-lifeos-ai-credential': connected.credential });
   const text = await chat.text();
 
   assert.equal(chat.status, 402);

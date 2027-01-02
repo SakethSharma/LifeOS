@@ -37,7 +37,8 @@ import {
 } from "../../core/utilities/transaction-query";
 import { monthBounds } from "../../core/utilities/date.util";
 import { formatTime12 } from "../../core/utilities/format.util";
-import { formatDayMonYear } from "../../core/utilities/trip.util";
+import { formatDayMonYear, formatTripRange } from "../../core/utilities/trip.util";
+import { SelectComponent, type SelectOption } from "../../shared/components/select/select.component";
 import { EmptyStateComponent } from "../../shared/components/empty-state/empty-state.component";
 import { PageHeaderComponent } from "../../shared/components/page-header/page-header.component";
 import { ConfirmDialogComponent } from "../../shared/components/confirm-dialog/confirm-dialog.component";
@@ -66,6 +67,7 @@ import { needsNotes } from "../../core/models/transaction.model";
     ConfirmDialogComponent,
     DateFieldComponent,
     TransactionFormDialogComponent,
+    SelectComponent,
     CurrencyFormatPipe,
     DateFormatPipe,
   ],
@@ -81,6 +83,16 @@ export class TransactionsComponent implements OnInit, OnDestroy {
   private injector = inject(Injector);
 
   private sentinel = viewChild<ElementRef<HTMLElement>>("sentinel");
+
+  // ---- Search placeholder (scrolls when wider than the field) -----------------------
+  readonly searchPlaceholder = "Search description, amount, notes, merchant, trip…";
+  private placeholderBox = viewChild<ElementRef<HTMLElement>>("placeholderBox");
+  private placeholderText = viewChild<ElementRef<HTMLElement>>("placeholderText");
+  private placeholderObserver: ResizeObserver | null = null;
+  /** How far (px) the placeholder must slide to show its end; 0 when it fits. */
+  readonly placeholderShift = signal(0);
+  /** One slide, at a readable ~30 px/s (pauses at both ends are part of the animation). */
+  readonly placeholderDuration = computed(() => Math.max(4, this.placeholderShift() / 30 + 2));
   private observer: IntersectionObserver | null = null;
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
   /** Increases on every reset, so answers to an outdated query are dropped. */
@@ -163,8 +175,8 @@ export class TransactionsComponent implements OnInit, OnDestroy {
     if (f.categories.length) parts.push(countLabel(f.categories, "categories"));
     if (f.paymentMethods.length) parts.push(countLabel(f.paymentMethods.map((p) => (p === PAYMENT_NOT_SET ? "Not set" : p)), "payment methods"));
     if (f.notesNeeded) parts.push("Needs notes");
-    if (f.tripFilterEnabled && f.tripIds.length) {
-      parts.push(countLabel(f.tripIds.map((id) => this.tripTitles().get(id) ?? "Trip"), "trips"));
+    if (f.tripFilterEnabled) {
+      parts.push(f.tripIds.length ? countLabel(f.tripIds.map((id) => this.tripTitles().get(id) ?? "Trip"), "trips") : "All trips");
     }
     return parts;
   });
@@ -183,6 +195,15 @@ export class TransactionsComponent implements OnInit, OnDestroy {
       if (this.drawerOpen()) {
         onCleanup(this.backButton.register(() => this.closeDrawer()));
       }
+    });
+
+    // Re-measure the placeholder whenever the field's width changes.
+    afterNextRender(() => {
+      const box = this.placeholderBox()?.nativeElement;
+      if (!box || typeof ResizeObserver === "undefined") return;
+      this.placeholderObserver = new ResizeObserver(() => this.measurePlaceholder());
+      this.placeholderObserver.observe(box);
+      this.measurePlaceholder();
     });
   }
 
@@ -217,7 +238,15 @@ export class TransactionsComponent implements OnInit, OnDestroy {
     }
   }
 
+  private measurePlaceholder(): void {
+    const box = this.placeholderBox()?.nativeElement;
+    const text = this.placeholderText()?.nativeElement;
+    if (!box || !text || box.hidden) return;
+    this.placeholderShift.set(Math.max(0, Math.ceil(text.scrollWidth - box.clientWidth)));
+  }
+
   ngOnDestroy(): void {
+    this.placeholderObserver?.disconnect();
     this.observer?.disconnect();
     if (this.searchTimer) clearTimeout(this.searchTimer);
   }
@@ -349,7 +378,7 @@ export class TransactionsComponent implements OnInit, OnDestroy {
     this.filters.set(emptyTransactionQuery());
   }
 
-  toggleIn(key: "types" | "categories" | "paymentMethods" | "tripIds", value: string): void {
+  toggleIn(key: "types" | "categories" | "paymentMethods", value: string): void {
     this.draft.update((d) => {
       const list = d[key] as string[];
       const next = list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
@@ -357,12 +386,32 @@ export class TransactionsComponent implements OnInit, OnDestroy {
     });
   }
 
-  isIn(key: "types" | "categories" | "paymentMethods" | "tripIds", value: string): boolean {
+  isIn(key: "types" | "categories" | "paymentMethods", value: string): boolean {
     return (this.draft()[key] as string[]).includes(value);
   }
 
   setDraft(patch: Partial<TransactionQuery>): void {
     this.draft.update((d) => ({ ...d, ...patch }));
+  }
+
+  /**
+   * Trip picker: "All trips" plus every trip, newest first. Trips can share a
+   * destination, so each shows its dates ("17-Dec-26 → 20-Dec-26" / "→ Present").
+   */
+  readonly tripOptions = computed<SelectOption[]>(() => [
+    { value: "", label: "All trips" },
+    ...[...this.trips()]
+      .sort((a, b) => b.startDate.localeCompare(a.startDate) || a.title.localeCompare(b.title))
+      .map((t) => ({ value: t.id, label: t.title, detail: formatTripRange(t) })),
+  ]);
+
+  /** Turning the Trips filter on shows every trip transaction, newest first. */
+  setTripFilter(enabled: boolean): void {
+    this.setDraft(enabled ? { tripFilterEnabled: true, tripIds: [], sort: "date-desc" } : { tripFilterEnabled: false, tripIds: [] });
+  }
+
+  selectTrip(id: string): void {
+    this.setDraft({ tripIds: id ? [id] : [] });
   }
 
   // ---- Rows & dialogs -------------------------------------------------------------

@@ -17,6 +17,7 @@ import { AppFooterComponent } from "../../shared/components/app-footer/app-foote
 import { AiStatusCardComponent } from "../../shared/components/ai-status-card/ai-status-card.component";
 import { EmiCalculatorComponent } from "./emi-calculator/emi-calculator.component";
 import { SalaryTaxCalculatorComponent } from "../salary-tax/components/salary-tax-calculator/salary-tax-calculator.component";
+import { DASHBOARD_INCOME_EXPENSES_FRAGMENT, INFO_AI_FRAGMENT, INFO_PRIVACY_FRAGMENT } from "../../core/utilities/section-links";
 
 /** Chart geometry (SVG user units). */
 const W = 300;
@@ -39,6 +40,10 @@ const PAD_TOP = 8;
   ],
 })
 export class HomeComponent {
+  readonly privacyFragment = INFO_PRIVACY_FRAGMENT;
+  readonly aiInfoFragment = INFO_AI_FRAGMENT;
+  readonly incomeExpensesFragment = DASHBOARD_INCOME_EXPENSES_FRAGMENT;
+
   private transactionService = inject(TransactionService);
   private analyticsService = inject(AnalyticsService);
   private settingsService = inject(SettingsService);

@@ -1,9 +1,10 @@
-import { Component, ElementRef, Injector, afterNextRender, computed, inject, signal, viewChild } from "@angular/core";
+import { Component, ElementRef, Injector, WritableSignal, afterNextRender, computed, inject, signal, viewChild } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ActivatedRoute } from "@angular/router";
 import { AiService } from "../../core/services/ai.service";
 import type { AiProviderId } from "../../core/ai/ai-contract";
 import { AI_CONNECT_FRAGMENT, AI_KEY_GUIDE_FRAGMENT, AI_PROVIDERS, getProviderInfo, isCloudProvider, providerShortName } from "../../core/ai/ai-provider-guides";
+import { INFO_AI_FRAGMENT, INFO_PRIVACY_FRAGMENT, scrollToSection } from "../../core/utilities/section-links";
 import { CollapsibleSectionComponent } from "../../shared/components/collapsible-section/collapsible-section.component";
 import { AiConnectionPanelComponent } from "./components/ai-connection-panel/ai-connection-panel.component";
 import { AiSetupCarouselComponent } from "./components/ai-setup-carousel/ai-setup-carousel.component";
@@ -11,7 +12,8 @@ import { AiSetupCarouselComponent } from "./components/ai-setup-carousel/ai-setu
 /**
  * App information, privacy, and everything about setting up AI. Each section
  * opens and closes on its own; links elsewhere in the app deep-link here with
- * #ai-connect (connection panel) or #ai-key-guide (API key carousel).
+ * #app-privacy / #ai-insights (that section, expanded), #ai-connect
+ * (connection panel) or #ai-key-guide (API key carousel).
  */
 @Component({
   selector: "app-info",
@@ -25,6 +27,8 @@ export class InfoComponent {
   private route = inject(ActivatedRoute);
   private injector = inject(Injector);
 
+  private privacySection = viewChild<ElementRef<HTMLElement>>("privacySection");
+  private aiSection = viewChild<ElementRef<HTMLElement>>("aiSection");
   private connectSection = viewChild<ElementRef<HTMLElement>>("connectSection");
   private guideSection = viewChild<ElementRef<HTMLElement>>("guideSection");
   private connectionPanel = viewChild(AiConnectionPanelComponent);
@@ -39,7 +43,7 @@ export class InfoComponent {
 
   readonly providers = AI_PROVIDERS;
 
-  guideProvider = signal<AiProviderId>(isCloudProvider(this.ai.activeProvider()) ? (this.ai.activeProvider() as AiProviderId) : "openai");
+  guideProvider = signal<AiProviderId>(isCloudProvider(this.ai.activeProvider()) ? (this.ai.activeProvider() as AiProviderId) : "gemini");
 
   aiPill = computed(() => {
     const status = this.ai.status();
@@ -57,12 +61,22 @@ export class InfoComponent {
   constructor() {
     // Fragment changes also arrive while already on /info (e.g. a repeated link tap).
     this.route.fragment.pipe(takeUntilDestroyed()).subscribe((fragment) => {
-      if (fragment === AI_CONNECT_FRAGMENT) {
+      if (fragment === INFO_PRIVACY_FRAGMENT) {
+        this.showSection(this.privacyOpen, () => this.privacySection());
+      } else if (fragment === INFO_AI_FRAGMENT) {
+        this.showSection(this.aiOpen, () => this.aiSection());
+      } else if (fragment === AI_CONNECT_FRAGMENT) {
         this.showConnect();
       } else if (fragment === AI_KEY_GUIDE_FRAGMENT) {
         this.showKeyGuide();
       }
     });
+  }
+
+  /** Expands a top-level accordion and brings it into view. */
+  private showSection(open: WritableSignal<boolean>, section: () => ElementRef<HTMLElement> | undefined): void {
+    open.set(true);
+    this.afterRender(() => scrollToSection(section()?.nativeElement));
   }
 
   /** Opens "Connect AI to LifeOS", scrolls to it and focuses the key field. */
@@ -100,9 +114,4 @@ export class InfoComponent {
   private afterRender(run: () => void): void {
     afterNextRender(run, { injector: this.injector });
   }
-}
-
-function scrollToSection(element: HTMLElement | undefined): void {
-  const reduceMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  element?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
 }

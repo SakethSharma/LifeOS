@@ -449,3 +449,8 @@
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
+
+/* Deep-link target (Home → Interactive Analytics): clear of the sticky header. */
+.scroll-target {
+  scroll-margin-top: calc(var(--header-height) + 0.75rem);
+}

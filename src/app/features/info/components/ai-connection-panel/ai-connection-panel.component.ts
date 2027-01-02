@@ -2,7 +2,6 @@ import { Component, ElementRef, computed, inject, output, signal, viewChild } fr
 import { AiService } from '../../../../core/services/ai.service';
 import {
   AI_PROVIDERS,
-  CHATGPT_INFO,
   OLLAMA_INFO,
   getProviderInfo,
   providerLabel,
@@ -15,7 +14,6 @@ import { describeAiError, toAiErrorCode } from '../../../../core/ai/ai-errors';
 import type { AiErrorAction, AiErrorView } from '../../../../core/ai/ai-errors';
 import type { ProviderConnectionView } from '../../../../core/ai/ai-connection-manager';
 import { AiStatusCardComponent } from '../../../../shared/components/ai-status-card/ai-status-card.component';
-import { AiBackendAccessComponent } from '../ai-backend-access/ai-backend-access.component';
 
 /** Outcome of the last save/test for one provider, shown under its card. */
 type RowResult =
@@ -60,7 +58,7 @@ const STATUS_LABELS = {
 @Component({
   selector: 'app-ai-connection-panel',
   standalone: true,
-  imports: [AiStatusCardComponent, AiBackendAccessComponent],
+  imports: [AiStatusCardComponent],
   templateUrl: './ai-connection-panel.component.html',
   styleUrl: './ai-connection-panel.component.scss',
 })
@@ -74,15 +72,12 @@ export class AiConnectionPanelComponent {
 
   readonly providers = AI_PROVIDERS;
   readonly ollamaInfo = OLLAMA_INFO;
-  readonly chatGptInfo = CHATGPT_INFO;
   readonly ollamaDefaultUrl = OLLAMA_DEFAULT_URL;
   /** The exact origin Ollama must allow (OLLAMA_ORIGINS) when LifeOS is opened from a website. */
   readonly appOrigin = typeof location === 'undefined' ? '' : location.origin;
   readonly appIsHttps = typeof location !== 'undefined' && location.protocol === 'https:';
 
   activeProvider = this.ai.activeProvider;
-  /** Android app: the API-only backend needs the owner access code. */
-  readonly usesBackendAccessCode = this.ai.usesBackendAccessCode;
 
   editing = signal<AiProviderId | null>(null);
   keyInput = signal('');
@@ -293,7 +288,7 @@ export class AiConnectionPanelComponent {
   requestGuide(): void {
     const firstUnconfigured = this.rows().find((r) => !r.connection)?.info.id;
     const active = this.activeProvider();
-    this.guideRequested.emit(this.editing() ?? firstUnconfigured ?? (isAiProviderId(active) ? active : 'openai'));
+    this.guideRequested.emit(this.editing() ?? firstUnconfigured ?? (isAiProviderId(active) ? active : 'gemini'));
   }
 
   // ---- Model selection ----
@@ -460,7 +455,7 @@ export class AiConnectionPanelComponent {
     if (isAiProviderId(active) && activeConnection?.status === 'failed') {
       this.startEdit(active);
     } else if (!this.usableRows().length) {
-      this.startEdit(this.rows().find((r) => !r.connection)?.info.id ?? 'openai');
+      this.startEdit(this.rows().find((r) => !r.connection)?.info.id ?? 'gemini');
     }
   }
 

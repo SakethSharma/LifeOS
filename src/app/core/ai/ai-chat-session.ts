@@ -21,7 +21,7 @@ export interface ChatMessage {
   content: string;
   timestamp: string;
   attachments?: ChatAttachmentInfo[];
-  /** Which provider wrote an assistant reply, e.g. "OpenAI API". */
+  /** Which provider wrote an assistant reply, e.g. "Google Gemini API". */
   provider?: string;
 }
 

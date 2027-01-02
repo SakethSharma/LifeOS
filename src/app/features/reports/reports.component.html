@@ -68,7 +68,16 @@
         Generate Report
       }
     </button>
-    <button type="button" class="btn btn-secondary" (click)="download()" [disabled]="!period() || busy() !== null" [attr.aria-busy]="busy() === 'pdf'">
+    <!-- Looks disabled until the current selection is generated, but still takes a tap so it can say why. -->
+    <button
+      type="button"
+      class="btn btn-secondary download-btn"
+      [class.is-disabled]="!canDownload()"
+      [attr.aria-disabled]="!canDownload()"
+      (click)="download()"
+      [disabled]="busy() !== null"
+      [attr.aria-busy]="busy() === 'pdf'"
+    >
       @if (busy() === "pdf") {
         <span class="btn-spinner" aria-hidden="true"></span> Creating PDF…
       } @else {
@@ -372,4 +381,10 @@
       </button>
     </footer>
   </article>
+}
+
+@if (snackbar(); as s) {
+  @for (item of [s]; track item.id) {
+    <app-snackbar [message]="item.text" (dismissed)="dismissSnackbar()" />
+  }
 }

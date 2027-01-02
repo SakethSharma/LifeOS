@@ -25,7 +25,7 @@
   min-width: 0;
   flex-direction: column;
   grid-area: 1 / 1;
-  padding: 1rem;
+  padding: 0.75rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-1);
@@ -49,28 +49,21 @@
   }
 }
 
-/* Fixed-ratio picture area: identical on every card, nothing stretched or cropped. */
+/*
+ * Picture area: the same height on every card, and scaled to the screen
+ * height so a whole step plus Previous/Next fits one phone screen.
+ */
 .illustration {
   position: relative;
   display: grid;
-  aspect-ratio: 16 / 9;
-  max-height: 200px;
-  margin-bottom: 0.875rem;
-  padding: 0.75rem;
+  height: clamp(104px, 24vh, 190px);
+  height: clamp(104px, 24dvh, 190px);
+  margin-bottom: 0.625rem;
+  padding: 0.5rem;
   overflow: hidden;
   place-items: center;
   border-radius: var(--radius-sm);
   background: var(--surface-2);
-}
-
-.illustration-tag {
-  position: absolute;
-  right: 0.5rem;
-  bottom: 0.375rem;
-  color: var(--text-tertiary);
-  font-size: 0.625rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .mock-window {
@@ -118,7 +111,7 @@
 
 .mock-body {
   display: flex;
-  min-height: 72px;
+  min-height: 56px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -201,7 +194,7 @@
   color: var(--primary);
 }
 
-/* Text grows to fill the card so the link slot always sits at the bottom. */
+/* Title grows to fill the card so the link slot always sits at the bottom. */
 .slide-text {
   flex: 1;
 }
@@ -216,25 +209,18 @@
 }
 
 .step-title {
-  margin: 0 0 0.375rem;
+  margin: 0;
   color: var(--text-primary);
   font-size: 1rem;
   font-weight: 700;
   line-height: 1.35;
 }
 
-.step-body {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 0.875rem;
-  line-height: 1.55;
-}
-
 .step-link-slot {
   display: flex;
   min-height: 40px;
   align-items: flex-end;
-  margin-top: 0.875rem;
+  margin-top: 0.5rem;
 }
 
 .step-link {
@@ -244,16 +230,16 @@
 
 .dots {
   display: flex;
+  min-width: 0;
   justify-content: center;
-  gap: 0.25rem;
-  margin: 0.625rem 0 0.5rem;
 }
 
-/* 28px tap area around an 8px dot. */
+/* 24px tap area around an 8px dot. */
 .dot {
   position: relative;
-  width: 28px;
+  width: 24px;
   height: 28px;
+  flex-shrink: 0;
   padding: 0;
   border: none;
   background: none;
@@ -263,7 +249,7 @@
 .dot::after {
   position: absolute;
   top: 10px;
-  left: 10px;
+  left: 8px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -284,19 +270,27 @@
   outline: 2px solid var(--primary);
 }
 
+/* Previous · step dots · Next in one row, always right under the card. */
 .nav {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.375rem;
+  margin-top: 0.625rem;
 }
 
 .nav .btn {
   min-height: 44px;
+  padding-inline: 0.75rem;
+  white-space: nowrap;
 }
 
-.nav-count {
-  color: var(--text-tertiary);
-  font-size: 0.8125rem;
-  font-variant-numeric: tabular-nums;
+@media (max-width: 360px) {
+  .dot {
+    width: 18px;
+  }
+
+  .dot::after {
+    left: 5px;
+  }
 }

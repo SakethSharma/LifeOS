@@ -81,6 +81,12 @@
   gap: 0.5rem;
 }
 
+/* Download PDF before the current selection is generated: looks disabled, still tappable (it explains why). */
+.download-btn.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .btn-spinner {
   width: 1em;
   height: 1em;

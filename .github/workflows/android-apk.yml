@@ -28,24 +28,35 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      # The Android app runs from https://localhost on the phone, so it needs the
-      # address of a deployed HTTPS AI backend: the API-only Netlify site
-      # (LIFEOS_SITE_ROLE=api, see README → "Android AI backend"), never the
-      # private website. Set the repository variable LIFEOS_AI_BACKEND_URL
-      # (Settings → Secrets and variables → Actions → Variables) only once that
-      # site exists under your account. It's a public URL, not a secret — and no
-      # secret or access code ever goes into this workflow or the APK.
+      # The Android app calls the API-only LifeOS AI site. Its address is built
+      # into the app (src/app/core/ai/ai-backend.config.ts); the repository
+      # variable LIFEOS_AI_BACKEND_URL can override it. The site's access code
+      # comes from the repository SECRET LIFEOS_AI_ACCESS_CODE (Settings →
+      # Secrets and variables → Actions → Secrets) and is compiled into the app,
+      # so users never enter it. It is a usage gate, not a server secret — never
+      # put AI_CREDENTIAL_SECRET or any other server secret here.
       - name: Build Angular production app
         env:
           LIFEOS_AI_BACKEND_URL: ${{ vars.LIFEOS_AI_BACKEND_URL }}
+          LIFEOS_AI_ACCESS_CODE: ${{ secrets.LIFEOS_AI_ACCESS_CODE }}
         run: |
-          if [ -z "$LIFEOS_AI_BACKEND_URL" ]; then
-            echo "::warning::LIFEOS_AI_BACKEND_URL is not set; the APK will ask for the AI service address on the phone (Info → AI → Backend access)."
-          elif ! echo "$LIFEOS_AI_BACKEND_URL" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$'; then
-            echo "::error::LIFEOS_AI_BACKEND_URL must be an https:// address with no path."
-            exit 1
+          DEFINES=()
+          if [ -n "$LIFEOS_AI_BACKEND_URL" ]; then
+            if ! echo "$LIFEOS_AI_BACKEND_URL" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$'; then
+              echo "::error::LIFEOS_AI_BACKEND_URL must be an https:// address with no path."
+              exit 1
+            fi
+            DEFINES+=(--define "LIFEOS_AI_BACKEND_URL='${LIFEOS_AI_BACKEND_URL%/}'")
           fi
-          npm run build -- --configuration production --define "LIFEOS_AI_BACKEND_URL='${LIFEOS_AI_BACKEND_URL%/}'"
+          if [ -z "$LIFEOS_AI_ACCESS_CODE" ]; then
+            echo "::warning::LIFEOS_AI_ACCESS_CODE is not set; the AI service will refuse AI requests from this APK."
+          elif ! printf '%s' "$LIFEOS_AI_ACCESS_CODE" | grep -Eq '^[A-Za-z0-9_-]{32,128}$'; then
+            echo "::error::LIFEOS_AI_ACCESS_CODE must be the generated code (32-128 letters, digits, - or _)."
+            exit 1
+          else
+            DEFINES+=(--define "LIFEOS_AI_ACCESS_CODE='${LIFEOS_AI_ACCESS_CODE}'")
+          fi
+          npm run build -- --configuration production "${DEFINES[@]}"
 
       - name: Set up Java 21
         uses: actions/setup-java@v4

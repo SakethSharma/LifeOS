@@ -1,6 +1,7 @@
 /**
  * App side of the owner access code for the API-only backend (Android app):
- * when it is sent, where it is stored, and how its errors are handled.
+ * when it is sent and how its errors are handled. The code itself is internal
+ * (compiled in from LIFEOS_AI_ACCESS_CODE); users never enter it.
  * Run with: npm run test:ai
  */
 import { test } from 'node:test';
@@ -9,8 +10,7 @@ import assert from 'node:assert/strict';
 import { AI_ACCESS_HEADER, AI_CREDENTIAL_HEADER, isWellFormedAccessCode } from '../ai-contract';
 import { AiRequestError, describeAiError } from '../ai-errors';
 import { AiBackendClient } from '../ai-backend-client';
-import { AI_BACKEND_ACCESS_STORAGE_KEY, AiBackendAccessStore } from '../ai-backend-access';
-import { AI_CONNECTIONS_STORAGE_KEY, AiConnectionStorage } from '../ai-connection-storage';
+import { AiConnectionStorage } from '../ai-connection-storage';
 import { AiConnectionManager } from '../ai-connection-manager';
 
 // Synthetic test values only.
@@ -110,7 +110,8 @@ test('client: ACCESS_DENIED from the backend, and Netlify rate limiting (plain 4
   assert.equal(await codeOf(limited.client.chat({ provider: 'gemini', history: [], message: 'Hi', context: null }, 'sealed')), 'RATE_LIMITED');
 
   const view = describeAiError('ACCESS_DENIED');
-  assert.equal(view.action, 'connect');
+  assert.equal(view.action, 'retry');
+  assert.ok(!/access code|backend/i.test(view.message), 'no internal setup details in the UI');
   assert.ok(!view.message.includes(CODE));
 });
 
@@ -137,48 +138,4 @@ test('manager: ACCESS_DENIED never marks a saved provider key as failed', async 
   assert.equal(await manager.testProvider('gemini'), 'ACCESS_DENIED');
   assert.ok(manager.state.providers.gemini, 'the key is still saved');
   assert.notEqual(manager.state.providers.gemini.status, 'failed', 'the provider key itself is fine');
-});
-
-test('access store: saves only well-formed codes, under its own key, apart from AI connections', () => {
-  const storage = memoryStorage();
-  const store = new AiBackendAccessStore(storage);
-
-  assert.equal(store.get(), null);
-  assert.equal(store.set('nope'), false);
-  assert.equal(storage.map.size, 0);
-
-  assert.equal(store.set(`  ${CODE}  `), true);
-  assert.equal(store.get(), CODE);
-  assert.deepEqual([...storage.map.keys()], [AI_BACKEND_ACCESS_STORAGE_KEY]);
-  assert.notEqual(AI_BACKEND_ACCESS_STORAGE_KEY, AI_CONNECTIONS_STORAGE_KEY);
-
-  // Tampered storage is ignored rather than sent.
-  storage.map.set(AI_BACKEND_ACCESS_STORAGE_KEY, 'x');
-  assert.equal(store.get(), null);
-
-  store.set(CODE);
-  store.clear();
-  assert.equal(store.get(), null);
-  assert.equal(storage.map.size, 0);
-});
-
-test('access store: unavailable or throwing storage never crashes and never "saves"', () => {
-  assert.equal(new AiBackendAccessStore(null).set(CODE), false);
-  assert.equal(new AiBackendAccessStore(null).get(), null);
-
-  const throwing = {
-    getItem: () => {
-      throw new Error('blocked');
-    },
-    setItem: () => {
-      throw new Error('blocked');
-    },
-    removeItem: () => {
-      throw new Error('blocked');
-    },
-  } as unknown as Storage;
-  const store = new AiBackendAccessStore(throwing);
-  assert.equal(store.set(CODE), false);
-  assert.equal(store.get(), null);
-  assert.doesNotThrow(() => store.clear());
 });

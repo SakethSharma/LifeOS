@@ -30,8 +30,7 @@
               <div class="mock-window">
                 <div class="mock-bar"><span class="mock-dots"></span><span class="mock-url">{{ s.illustrationText }}</span></div>
                 <div class="mock-body">
-                  <span class="mock-chip muted">Chat app ✕</span>
-                  <span class="mock-chip strong">API platform ✓</span>
+                  <span class="mock-button">Sign in</span>
                 </div>
               </div>
             }
@@ -63,32 +62,21 @@
                 </div>
               </div>
             }
-            @case ("billing") {
-              <div class="mock-window">
-                <div class="mock-bar"><span class="mock-dots"></span><span class="mock-url">Billing</span></div>
-                <div class="mock-body">
-                  <span class="mock-chip strong">API credit &amp; limits</span>
-                  <span class="mock-caption">Separate from chat subscriptions</span>
-                </div>
-              </div>
-            }
             @case ("paste-key") {
               <div class="mock-window lifeos">
                 <div class="mock-bar"><span class="mock-dots"></span><span class="mock-url">LifeOS · Info · Connect AI</span></div>
                 <div class="mock-body">
                   <span class="mock-field">••••••••••••</span>
-                  <span class="mock-button">Test Connection</span>
+                  <span class="mock-button">Save &amp; Test</span>
                 </div>
               </div>
             }
           }
-          <span class="illustration-tag">Illustration</span>
         </div>
 
         <div class="slide-text">
           <p class="step-count">Step {{ $index + 1 }} of {{ steps().length }}</p>
           <h4 class="step-title">{{ s.title }}</h4>
-          <p class="step-body">{{ s.body }}</p>
         </div>
 
         <!-- Same slot on every card so the layout doesn't shift when a step has no link. -->
@@ -103,23 +91,21 @@
     }
   </div>
 
-  <div class="dots" role="tablist" aria-label="Choose step">
-    @for (st of steps(); track $index) {
-      <button
-        type="button"
-        role="tab"
-        class="dot"
-        [class.active]="$index === index()"
-        [attr.aria-selected]="$index === index()"
-        [attr.aria-label]="'Step ' + ($index + 1) + ': ' + st.title"
-        (click)="goTo($index)"
-      ></button>
-    }
-  </div>
-
   <div class="nav">
     <button type="button" class="btn btn-secondary" [disabled]="isFirst()" (click)="previous()">‹ Previous</button>
-    <span class="nav-count" aria-hidden="true">{{ index() + 1 }} / {{ steps().length }}</span>
+    <div class="dots" role="tablist" aria-label="Choose step">
+      @for (st of steps(); track $index) {
+        <button
+          type="button"
+          role="tab"
+          class="dot"
+          [class.active]="$index === index()"
+          [attr.aria-selected]="$index === index()"
+          [attr.aria-label]="'Step ' + ($index + 1) + ': ' + st.title"
+          (click)="goTo($index)"
+        ></button>
+      }
+    </div>
     <button type="button" class="btn" [disabled]="isLast()" (click)="next()">Next ›</button>
   </div>
 </div>

@@ -1,26 +1,46 @@
+import { isWellFormedAccessCode } from './ai-contract';
+
 /**
- * Where the app finds the LifeOS AI backend (netlify/functions/ai-*).
+ * Where the app finds the LifeOS AI backend (netlify/functions/ai.mts).
+ * Internal configuration only: users never see or enter any of this.
  *
- * - Web / installed PWA: same origin as the app, so nothing to configure.
+ * - Web / installed PWA: same origin as the app (the website runs the same
+ *   functions), so nothing to configure.
  * - Android (Capacitor) app: the web view runs from https://localhost, so it
- *   must call a deployed HTTPS backend explicitly. While none is set, AI
- *   features in the Android app show "AI isn't available here yet" and
- *   everything else keeps working.
+ *   calls the API-only LifeOS AI site below.
  *
- * The address is supplied at build time (it's a public site URL, not a secret):
- *   ng build --configuration production --define "LIFEOS_AI_BACKEND_URL='https://your-site.example'"
- * The "Build LifeOS Android APK" workflow passes the repository variable
- * LIFEOS_AI_BACKEND_URL this way.
+ * A build may override the address (public, not a secret):
+ *   ng build --define "LIFEOS_AI_BACKEND_URL='https://…'"
  */
 declare const LIFEOS_AI_BACKEND_URL: string | undefined;
 
-export const AI_BACKEND_NATIVE_BASE_URL = typeof LIFEOS_AI_BACKEND_URL === 'string' ? LIFEOS_AI_BACKEND_URL : '';
+/**
+ * The API-only site's access code (sent as x-lifeos-access). It is never
+ * committed: `npm run build:android` and the APK workflow compile it in from
+ * the LIFEOS_AI_ACCESS_CODE environment variable / repository secret. The
+ * server keeps only its SHA-256, and no server secret (AI_CREDENTIAL_SECRET,
+ * …) ever reaches the app.
+ */
+declare const LIFEOS_AI_ACCESS_CODE: string | undefined;
+
+export const DEFAULT_AI_BACKEND_URL = 'https://lifeos-ssv-api.netlify.app';
+
+export const AI_BACKEND_NATIVE_BASE_URL =
+  (typeof LIFEOS_AI_BACKEND_URL === 'string' && nativeBackendBaseUrl(LIFEOS_AI_BACKEND_URL)) || DEFAULT_AI_BACKEND_URL;
+
+export const AI_BACKEND_ACCESS_CODE: string | null =
+  typeof LIFEOS_AI_ACCESS_CODE === 'string' && isWellFormedAccessCode(LIFEOS_AI_ACCESS_CODE.trim()) ? LIFEOS_AI_ACCESS_CODE.trim() : null;
+
+/** '' = same origin (web/PWA); the Android app always uses the API-only site. */
+export function aiBackendBaseUrl(isNative: boolean): string {
+  return isNative ? AI_BACKEND_NATIVE_BASE_URL : '';
+}
 
 /**
- * The backend origin the Android app may call, or null when none is set.
- * HTTPS only — credentials pass through it — and no credentials, path or query.
+ * A plain https:// origin, or null. HTTPS only — credentials pass through it —
+ * and no credentials, path or query.
  */
-export function nativeBackendBaseUrl(configured: string = AI_BACKEND_NATIVE_BASE_URL): string | null {
+export function nativeBackendBaseUrl(configured: string): string | null {
   const value = configured.trim();
   if (!value) return null;
 

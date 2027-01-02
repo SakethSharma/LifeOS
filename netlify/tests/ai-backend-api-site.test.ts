@@ -14,7 +14,7 @@ import { AI_ROUTE_HANDLERS, handleAiRequest, readBackendEnv } from '../ai/handle
 import { config as functionConfig } from '../functions/ai.mts';
 
 const SECRET = 'test-secret-that-is-long-enough-0123456789';
-const API_KEY = 'sk-proj-THISISASECRETKEYVALUE9876';
+const API_KEY = 'sk-ant-api03-THISISASECRETKEYVALUE9876';
 const ACCESS_CODE = 'TEST-access-code_0123456789abcdefghijklmnop';
 const ACCESS_HASH = createHash('sha256').update(ACCESS_CODE).digest('hex');
 const NOW = Date.UTC(2026, 9, 11);
@@ -32,7 +32,7 @@ function setup(envOverrides: Record<string, string> = {}, providerStatus = 200) 
     env: readBackendEnv({ AI_CREDENTIAL_SECRET: SECRET, AI_PROVIDER_TIMEOUT_MS: '2000', ...envOverrides }),
     fetch: (async (url: string) => {
       providerCalls.push(url);
-      return new Response(JSON.stringify({ data: [], choices: [{ message: { content: 'hello' } }] }), {
+      return new Response(JSON.stringify({ data: [], content: [{ type: 'text', text: 'hello' }] }), {
         status: providerStatus,
         headers: { 'content-type': 'application/json' },
       });
@@ -54,13 +54,13 @@ function request(route: string, body: unknown, headers: Record<string, string> =
 function bodyFor(route: string): Record<string, unknown> {
   switch (route) {
     case 'connect':
-      return { provider: 'openai', apiKey: API_KEY };
+      return { provider: 'anthropic', apiKey: API_KEY };
     case 'chat':
-      return { provider: 'openai', message: 'Hi' };
+      return { provider: 'anthropic', message: 'Hi' };
     case 'extract':
-      return { provider: 'openai', task: 'salary_document', blocks: [{ type: 'text', text: 'Basic 50000' }] };
+      return { provider: 'anthropic', task: 'salary_document', blocks: [{ type: 'text', text: 'Basic 50000' }] };
     default:
-      return { provider: 'openai' };
+      return { provider: 'anthropic' };
   }
 }
 
@@ -70,7 +70,7 @@ async function read(response: Response) {
 }
 
 async function credential(issuedAt = NOW): Promise<Record<string, string>> {
-  return { [AI_CREDENTIAL_HEADER]: await sealCredential({ provider: 'openai', apiKey: API_KEY }, SECRET, issuedAt) };
+  return { [AI_CREDENTIAL_HEADER]: await sealCredential({ provider: 'anthropic', apiKey: API_KEY }, SECRET, issuedAt) };
 }
 
 /** A token in the format sealed before issue times were added (no "t"). */
@@ -87,7 +87,7 @@ async function legacyToken(): Promise<string> {
   const ct = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode('lifeos-ai-credential-v1') },
     key,
-    new TextEncoder().encode(JSON.stringify({ p: 'openai', k: API_KEY })),
+    new TextEncoder().encode(JSON.stringify({ p: 'anthropic', k: API_KEY })),
   );
   return `v1.${Buffer.from(iv).toString('base64url')}.${Buffer.from(new Uint8Array(ct)).toString('base64url')}`;
 }
@@ -191,7 +191,7 @@ test('website: no access code is needed or checked — even if an access hash is
 test('website: credentials never expire there, including ones sealed before issue times existed', async () => {
   const { deps } = setup();
   for (const token of [await legacyToken(), (await credential(NOW - 400 * DAY))[AI_CREDENTIAL_HEADER]]) {
-    const res = await read(await handleAiRequest(request('test', { provider: 'openai' }, { [AI_CREDENTIAL_HEADER]: token }), deps));
+    const res = await read(await handleAiRequest(request('test', { provider: 'anthropic' }, { [AI_CREDENTIAL_HEADER]: token }), deps));
     assert.equal(res.status, 200);
   }
 });
@@ -202,7 +202,7 @@ test('api site: sealed credentials expire after the maximum age; old-format and 
   const { deps, providerCalls } = setup(API_ENV);
   const access = { [AI_ACCESS_HEADER]: ACCESS_CODE };
 
-  const fresh = await read(await handleAiRequest(request('test', { provider: 'openai' }, { ...(await credential(NOW - 89 * DAY)), ...access }), deps));
+  const fresh = await read(await handleAiRequest(request('test', { provider: 'anthropic' }, { ...(await credential(NOW - 89 * DAY)), ...access }), deps));
   assert.equal(fresh.status, 200);
 
   const refused = [
@@ -211,7 +211,7 @@ test('api site: sealed credentials expire after the maximum age; old-format and 
     await legacyToken(),
   ];
   for (const token of refused) {
-    const res = await read(await handleAiRequest(request('test', { provider: 'openai' }, { [AI_CREDENTIAL_HEADER]: token, ...access }), deps));
+    const res = await read(await handleAiRequest(request('test', { provider: 'anthropic' }, { [AI_CREDENTIAL_HEADER]: token, ...access }), deps));
     assert.equal(res.status, 401);
     assert.equal(res.body['errorCode'], 'CREDENTIAL_EXPIRED', 'the app asks for the key again');
   }
@@ -291,7 +291,7 @@ test('logging: never contains the access code, its hash, keys or credentials', a
 
 test('router: dispatches by route name; unknown routes get a JSON 404', async () => {
   const { deps } = setup();
-  const ok = await read(await handleAiRequest(request('test/', { provider: 'openai' }, await credential()), deps));
+  const ok = await read(await handleAiRequest(request('test/', { provider: 'anthropic' }, await credential()), deps));
   assert.equal(ok.status, 200);
 
   for (const route of ['unknown', 'toString', '__proto__', 'constructor']) {
