@@ -13,7 +13,7 @@ import {
   viewChild,
 } from "@angular/core";
 import { FormsModule } from "@angular/forms";
-import { ActivatedRoute, Router } from "@angular/router";
+import { ActivatedRoute, Router, RouterLink } from "@angular/router";
 import { TransactionService } from "../../core/services/transaction.service";
 import { TripService } from "../../core/services/trip.service";
 import { SettingsService } from "../../core/services/settings.service";
@@ -62,6 +62,7 @@ import { needsNotes } from "../../core/models/transaction.model";
   styleUrl: "./transactions.component.scss",
   imports: [
     FormsModule,
+    RouterLink,
     EmptyStateComponent,
     PageHeaderComponent,
     ConfirmDialogComponent,

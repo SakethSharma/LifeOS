@@ -106,14 +106,16 @@
           [class.highlight]="highlightId() === tx.id"
           [attr.data-tx-id]="tx.id"
         >
-          <button type="button" class="tx-main" (click)="open(tx)" [attr.aria-label]="'Open receipt: ' + tx.description">
+          <!-- The open button stretches over the whole row (see .tx-open::after);
+               the trip tag is a real link layered above it. -->
+          <div class="tx-main">
             <span class="tx-icon" [class.is-income]="tx.type === 'income'" aria-hidden="true">
               {{ tx.type === "income" ? "↓" : "↑" }}
             </span>
 
             <span class="tx-body">
               <span class="tx-desc">
-                {{ tx.description }}
+                <button type="button" class="tx-open" (click)="open(tx)" [attr.aria-label]="'Open receipt: ' + tx.description">{{ tx.description }}</button>
                 @if (tx.isDemo) {
                   <span class="badge badge-demo">Demo</span>
                 }
@@ -132,10 +134,12 @@
                 @if (tx.paymentMethod) { · {{ tx.paymentMethod }} }
                 @if (tx.merchant) { · {{ tx.merchant }} }
               </span>
-              <span class="tx-meta">
-                {{ tx.date | dateFormat }}@if (tx.time) { · {{ time12(tx.time) }} }
+              <span class="tx-meta tx-meta-line">
+                <span class="tx-when">{{ tx.date | dateFormat }}@if (tx.time) { · {{ time12(tx.time) }} }</span>
                 @if (tx.tripId && tripTitles().get(tx.tripId); as tripTitle) {
-                  <span class="trip-tag">✈ {{ tripTitle }}</span>
+                  <a class="trip-tag" [routerLink]="['/trips', tx.tripId]" [attr.aria-label]="'Open trip: ' + tripTitle" [title]="tripTitle"
+                    ><span aria-hidden="true">✈</span> {{ tripTitle }}</a
+                  >
                 }
               </span>
             </span>
@@ -143,7 +147,7 @@
             <span class="tx-amount" [class.text-income]="tx.type === 'income'" [class.text-expense]="tx.type === 'expense'">
               {{ tx.type === "income" ? "+" : "-" }}{{ tx.amount | currencyFormat: symbol() }}
             </span>
-          </button>
+          </div>
 
           <div class="tx-actions">
             <button type="button" class="action-btn" (click)="openEditForm(tx, $event)" [attr.aria-label]="'Edit ' + tx.description">

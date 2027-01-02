@@ -178,17 +178,13 @@
 }
 
 .tx-main {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.75rem;
   flex: 1;
   min-width: 0;
   padding: 0.75rem 0.5rem 0.75rem 1rem;
-  border: none;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
   cursor: pointer;
 }
 
@@ -196,10 +192,35 @@
   color: var(--primary);
 }
 
-.tx-main:focus-visible {
+/* The description is the row's button; its ::after covers the whole row so a
+   tap anywhere opens the receipt, as before. */
+.tx-open {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.tx-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-sm);
+}
+
+.tx-open:focus-visible {
+  outline: none;
+}
+
+.tx-open:focus-visible::after {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
-  border-radius: var(--radius-sm);
 }
 
 .tx-icon {
@@ -243,15 +264,47 @@
   overflow-wrap: anywhere;
 }
 
+.tx-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.tx-when {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Always one line: a long trip name ends in an ellipsis. Layered above the
+   row's stretched button so it opens the trip instead of the receipt. */
 .trip-tag {
-  display: inline-block;
-  margin-left: 0.375rem;
+  position: relative;
+  z-index: 1;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   padding: 0 0.5rem;
   border-radius: 999px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: 0.75rem;
   font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-decoration: none;
+  overflow-wrap: normal;
+}
+
+.trip-tag:hover {
+  text-decoration: underline;
+}
+
+.trip-tag:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
 }
 
 .tx-amount {

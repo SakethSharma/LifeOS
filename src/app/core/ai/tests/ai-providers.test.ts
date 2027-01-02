@@ -43,10 +43,11 @@ function setup(options: { ollama?: (call: Call) => Response | Promise<Response>;
       const custom = options.backend?.(call);
       if (custom) return custom;
       const provider = call.body?.['provider'];
-      if (url.endsWith('/connect')) {
+      const path = url.split('?')[0];
+      if (path.endsWith('/connect')) {
         return json(200, { success: true, provider, credential: `sealed-for-${provider}`, keyHint: 'xx••••••••1234', verified: true });
       }
-      if (url.endsWith('/models')) {
+      if (path.endsWith('/models')) {
         return json(200, { success: true, provider, defaultModel: 'gemini-flash-latest', models: [{ id: 'gemini-2.5-pro', label: 'gemini-2.5-pro' }] });
       }
       return json(200, { success: true, provider, message: `reply from ${provider}` });
@@ -258,7 +259,7 @@ test('switching: each request uses only the active provider, its own model and i
 
   calls.length = 0;
   await manager.chat([], 'Hi', null);
-  assert.equal(calls[0].url, '/api/ai/chat');
+  assert.equal(calls[0].url, '/api/ai/chat?ngsw-bypass=true');
   assert.equal(calls[0].body?.['provider'], 'gemini');
   assert.equal(calls[0].body?.['model'], 'gemini-2.5-pro');
   assert.equal((calls[0].init.headers as Record<string, string>)[AI_CREDENTIAL_HEADER], 'sealed-for-gemini');
@@ -339,14 +340,14 @@ test('models: cloud models are listed through the backend with that provider\'s 
   const result = await manager.listModels('gemini');
 
   assert.deepEqual(result, { models: [{ id: 'gemini-2.5-pro', label: 'gemini-2.5-pro' }], defaultModel: 'gemini-flash-latest' });
-  assert.equal(calls[0].url, '/api/ai/models');
+  assert.equal(calls[0].url, '/api/ai/models?ngsw-bypass=true');
   assert.equal((calls[0].init.headers as Record<string, string>)[AI_CREDENTIAL_HEADER], 'sealed-for-gemini');
   assert.equal(await codeOf(manager.listModels('anthropic')), 'NOT_CONFIGURED', 'unconfigured provider: no request');
 });
 
 test('models: an answer for a different provider is refused', async () => {
   const { manager } = setup({
-    backend: (c) => (c.url.endsWith('/models') ? json(200, { success: true, provider: 'gemini', models: [], defaultModel: 'x' }) : undefined),
+    backend: (c) => (c.url.split('?')[0].endsWith('/models') ? json(200, { success: true, provider: 'gemini', models: [], defaultModel: 'x' }) : undefined),
   });
   await manager.saveKey('anthropic', 'sk-ant-key-00000000000000');
 

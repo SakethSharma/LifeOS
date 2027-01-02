@@ -14,6 +14,7 @@ import { describeAiError, toAiErrorCode } from '../../../../core/ai/ai-errors';
 import type { AiErrorAction, AiErrorView } from '../../../../core/ai/ai-errors';
 import type { ProviderConnectionView } from '../../../../core/ai/ai-connection-manager';
 import { AiStatusCardComponent } from '../../../../shared/components/ai-status-card/ai-status-card.component';
+import { CollapsibleSectionComponent } from '../../../../shared/components/collapsible-section/collapsible-section.component';
 
 /** Outcome of the last save/test for one provider, shown under its card. */
 type RowResult =
@@ -58,7 +59,7 @@ const STATUS_LABELS = {
 @Component({
   selector: 'app-ai-connection-panel',
   standalone: true,
-  imports: [AiStatusCardComponent],
+  imports: [AiStatusCardComponent, CollapsibleSectionComponent],
   templateUrl: './ai-connection-panel.component.html',
   styleUrl: './ai-connection-panel.component.scss',
 })
@@ -118,6 +119,8 @@ export class AiConnectionPanelComponent {
   modelLists = signal<Partial<Record<AiProviderChoice, ModelListState>>>({});
 
   // ---- Ollama ----
+  /** The Ollama section starts collapsed; its settings and status are kept while closed. */
+  ollamaOpen = signal(false);
   ollama = computed(() => this.ai.connections()[OLLAMA_PROVIDER] ?? null);
   ollamaBusy = computed(() => {
     this.ai.connections();
@@ -132,6 +135,13 @@ export class AiConnectionPanelComponent {
   ollamaUrlError = signal<string | null>(null);
   ollamaResult = signal<RowResult | null>(null);
   confirmingOllamaRemove = signal(false);
+
+  /**
+   * One counter per provider, bumped by every new attempt, dismiss, cancel or
+   * removal. A save/test only shows its outcome if its number is still the
+   * latest, so a late response can't bring back a message the user cleared.
+   */
+  private attempts: Partial<Record<AiProviderChoice, number>> = {};
 
   statusLabel(row: ProviderRow): string {
     return row.connection ? STATUS_LABELS[row.connection.status] : 'Not configured';
@@ -178,9 +188,16 @@ export class AiConnectionPanelComponent {
   }
 
   cancelEdit(): void {
+    const provider = this.editing();
     this.editing.set(null);
     this.keyInput.set('');
     this.validationMessage.set(null);
+    if (provider) this.dismissResult(provider);
+  }
+
+  /** Close (X) on a provider's message. Only the message goes; the saved key and its status stay. */
+  dismissResult(provider: AiProviderId): void {
+    this.beginAttempt(provider);
   }
 
   onKeyInput(event: Event): void {
@@ -200,6 +217,9 @@ export class AiConnectionPanelComponent {
 
   async saveKey(provider: AiProviderId): Promise<void> {
     if (this.ai.isBusy(provider)) return;
+
+    // A new attempt: the previous message goes now, even if the key fails the local checks below.
+    const attempt = this.beginAttempt(provider);
 
     // Strips what copying often adds (invisible characters, quotes, "Bearer ", NAME=).
     const key = normalizeApiKeyInput(this.keyInput());
@@ -223,10 +243,14 @@ export class AiConnectionPanelComponent {
       return;
     }
 
-    this.setResult(provider, null);
     const result = await this.ai.saveKey(provider, key);
 
+    // Dismissed, cancelled or superseded meanwhile: the outcome is stale. The
+    // connection list still shows the truth (a saved key is saved either way).
+    if (!this.isCurrentAttempt(provider, attempt)) return;
+
     if (result.errorCode) {
+      // The typed key stays in the field, so Try Again needs no re-entry.
       this.setResult(provider, { kind: 'error', code: result.errorCode });
       return;
     }
@@ -246,8 +270,9 @@ export class AiConnectionPanelComponent {
   async testProvider(provider: AiProviderId): Promise<void> {
     if (this.ai.isBusy(provider)) return;
 
-    this.setResult(provider, null);
+    const attempt = this.beginAttempt(provider);
     const code = await this.ai.testProvider(provider);
+    if (!this.isCurrentAttempt(provider, attempt)) return;
     this.setResult(provider, code ? { kind: 'error', code } : { kind: 'tested' });
   }
 
@@ -258,7 +283,7 @@ export class AiConnectionPanelComponent {
   confirmRemove(provider: AiProviderId): void {
     this.ai.removeProvider(provider);
     this.confirmingRemove.set(null);
-    this.setResult(provider, null);
+    this.beginAttempt(provider);
     if (this.editing() === provider) this.cancelEdit();
   }
 
@@ -340,6 +365,13 @@ export class AiConnectionPanelComponent {
   cancelOllamaEdit(): void {
     this.ollamaEditing.set(false);
     this.ollamaUrlError.set(null);
+    this.dismissOllamaResult();
+  }
+
+  /** Close (X) on the Ollama message; the saved settings stay. */
+  dismissOllamaResult(): void {
+    this.beginAttempt(OLLAMA_PROVIDER);
+    this.ollamaResult.set(null);
   }
 
   onOllamaUrlInput(event: Event): void {
@@ -359,15 +391,18 @@ export class AiConnectionPanelComponent {
     if (!this.validOllamaUrl()) return;
 
     this.ollamaLoading.set(true);
+    const attempt = this.beginAttempt(OLLAMA_PROVIDER);
     this.ollamaResult.set(null);
 
     try {
       const models = await this.ai.listOllamaModels(this.ollamaUrl());
+      if (!this.isCurrentAttempt(OLLAMA_PROVIDER, attempt)) return;
       this.ollamaModels.set(models);
       if (!models.some((m) => m.id === this.ollamaModel())) {
         this.ollamaModel.set(models[0]?.id ?? '');
       }
     } catch (err) {
+      if (!this.isCurrentAttempt(OLLAMA_PROVIDER, attempt)) return;
       this.ollamaModels.set(null);
       this.ollamaResult.set({ kind: 'error', code: toAiErrorCode(err) });
     } finally {
@@ -383,8 +418,10 @@ export class AiConnectionPanelComponent {
       return;
     }
 
+    const attempt = this.beginAttempt(OLLAMA_PROVIDER);
     this.ollamaResult.set(null);
     const result = await this.ai.saveOllama(this.ollamaUrl(), this.ollamaModel());
+    if (!this.isCurrentAttempt(OLLAMA_PROVIDER, attempt)) return;
 
     if (result.errorCode) {
       this.ollamaResult.set({ kind: 'error', code: result.errorCode });
@@ -399,15 +436,17 @@ export class AiConnectionPanelComponent {
 
   async testOllama(): Promise<void> {
     if (this.ollamaBusy()) return;
+    const attempt = this.beginAttempt(OLLAMA_PROVIDER);
     this.ollamaResult.set(null);
     const code = await this.ai.testProvider(OLLAMA_PROVIDER);
+    if (!this.isCurrentAttempt(OLLAMA_PROVIDER, attempt)) return;
     this.ollamaResult.set(code ? { kind: 'error', code } : { kind: 'tested' });
   }
 
   confirmOllamaRemove(): void {
     this.ai.removeProvider(OLLAMA_PROVIDER);
     this.confirmingOllamaRemove.set(false);
-    this.ollamaResult.set(null);
+    this.dismissOllamaResult();
     this.ollamaEditing.set(false);
     this.setModelList(OLLAMA_PROVIDER, null);
   }
@@ -461,6 +500,18 @@ export class AiConnectionPanelComponent {
 
   providerName(provider: AiProviderId): string {
     return getProviderInfo(provider).label;
+  }
+
+  /** Starts a new attempt for `provider`: clears its message and outdates any pending one. */
+  private beginAttempt(provider: AiProviderChoice): number {
+    const attempt = (this.attempts[provider] ?? 0) + 1;
+    this.attempts[provider] = attempt;
+    if (provider !== OLLAMA_PROVIDER) this.setResult(provider, null);
+    return attempt;
+  }
+
+  private isCurrentAttempt(provider: AiProviderChoice, attempt: number): boolean {
+    return this.attempts[provider] === attempt;
   }
 
   private setResult(provider: AiProviderId, result: RowResult | null): void {

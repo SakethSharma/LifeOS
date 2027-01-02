@@ -197,7 +197,7 @@ test('client: successful chat returns the message; credential travels only in th
   );
 
   assert.equal(reply, 'You spent most on Food.');
-  assert.equal(calls[0].url, '/api/ai/chat');
+  assert.equal(calls[0].url, '/api/ai/chat?ngsw-bypass=true');
   const headers = calls[0].init.headers as Record<string, string>;
   assert.equal(headers[AI_CREDENTIAL_HEADER], 'SEALED-CREDENTIAL');
   assert.ok(!String(calls[0].init.body).includes('SEALED-CREDENTIAL'), 'credential must not be in the body');
@@ -211,7 +211,7 @@ test('client: connect is the only call that carries the raw key, and has no cred
   const result = await client.connect({ provider: 'gemini', apiKey: 'AIzaTestKey1234' });
 
   assert.equal(result.credential, 'v1.a.b');
-  assert.equal(calls[0].url, '/api/ai/connect');
+  assert.equal(calls[0].url, '/api/ai/connect?ngsw-bypass=true');
   assert.equal((calls[0].init.headers as Record<string, string>)[AI_CREDENTIAL_HEADER], undefined);
 });
 
@@ -607,7 +607,7 @@ function makeManager(respond?: (call: BackendCall) => Response | undefined, mem 
     fetch: (async (url: string, init: RequestInit) => {
       const headers = init.headers as Record<string, string>;
       const call = {
-        path: url.replace('/api/ai/', ''),
+        path: url.replace('/api/ai/', '').split('?')[0],
         body: JSON.parse(String(init.body)),
         credential: headers[AI_CREDENTIAL_HEADER],
       };
@@ -874,5 +874,5 @@ test('android: backend address must be an https origin; empty or unsafe means "n
     fetch: (async (url: string) => (urls.push(url), jsonResponse(200, { success: true, provider: 'gemini' }))) as unknown as typeof fetch,
   });
   await linked.test('gemini', 'sealed');
-  assert.deepEqual(urls, ['https://my-lifeos.example/api/ai/test']);
+  assert.deepEqual(urls, ['https://my-lifeos.example/api/ai/test?ngsw-bypass=true']);
 });

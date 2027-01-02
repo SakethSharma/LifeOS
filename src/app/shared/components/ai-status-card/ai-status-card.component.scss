@@ -3,6 +3,7 @@
 }
 
 .ai-status-card {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 0.75rem;
@@ -60,6 +61,38 @@
 
 .ai-status-action {
   min-height: 40px;
+}
+
+/* Keeps a long title clear of the close button. */
+.ai-status-title.has-close {
+  padding-right: 1.75rem;
+}
+
+/* 40px target in the corner: easy to hit on phones without crowding the text. */
+.ai-status-close {
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ai-status-close:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: var(--text-primary);
+}
+
+.ai-status-close:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
 }
 
 .ai-status-caption {

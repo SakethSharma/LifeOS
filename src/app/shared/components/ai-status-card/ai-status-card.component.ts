@@ -13,8 +13,11 @@ export class AiStatusCardComponent {
   tone = input<'info' | 'warning'>('warning');
   /** "Switch Provider" is only offered when another configured provider is ready to use. */
   canSwitchProvider = input(false);
+  /** Shows a close (X) button; the parent clears the problem on `dismissed`. */
+  dismissible = input(false);
 
   action = output<AiErrorAction>();
+  dismissed = output<void>();
 
   extraActions = computed<AiErrorActionButton[]>(() =>
     (this.view().extraActions ?? []).filter((a) => a.action !== 'switch-provider' || this.canSwitchProvider()),

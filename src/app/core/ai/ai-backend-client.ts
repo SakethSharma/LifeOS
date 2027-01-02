@@ -48,6 +48,16 @@ export interface AiBackendClientOptions {
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 /**
+ * Tells the Angular service worker (ngsw) to leave AI calls alone. Without it
+ * the worker proxies them, and when the real request fails (no connection,
+ * blocked by the server, CORS) it answers with an empty "504 Gateway Timeout"
+ * of its own, which looked exactly like a slow provider ("That took too
+ * long"). A query parameter rather than the ngsw-bypass header, so it adds
+ * nothing to the cross-origin preflight.
+ */
+const SW_BYPASS = '?ngsw-bypass=true';
+
+/**
  * HTTP client for the LifeOS AI backend. The only code in the app that knows
  * endpoint paths or wire formats; everything it throws is an AiRequestError
  * with a user-safe code, never a raw HTTP or provider error.
@@ -148,7 +158,7 @@ export class AiBackendClient {
     let response: Response;
 
     try {
-      response = await this.options.fetch(`${baseUrl}/api/ai/${path}`, {
+      response = await this.options.fetch(`${baseUrl}/api/ai/${path}${SW_BYPASS}`, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),

@@ -361,6 +361,11 @@
 }
 
 // ---- Ollama ----
+/* The heading is the section's toggle: no gap under it when collapsed. */
+.ollama-heading {
+  margin: 0;
+}
+
 .ollama-guide {
   margin-top: 0.75rem;
 

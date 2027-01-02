@@ -65,7 +65,7 @@ function manager(respond: (path: string, body: Record<string, unknown>) => Respo
     fetch:
       fetchImpl ??
       ((async (url: string, init: RequestInit) => {
-        const call = { path: url.replace('/api/ai/', ''), body: JSON.parse(String(init.body)) };
+        const call = { path: url.replace('/api/ai/', '').split('?')[0], body: JSON.parse(String(init.body)) };
         sent.push(call);
         return respond(call.path, call.body);
       }) as unknown as typeof fetch),

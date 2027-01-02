@@ -199,7 +199,7 @@ test('manager: Stop reaches Ollama and the cloud backend alike; a cancelled requ
   const seen: { signal?: AbortSignal; aborted?: boolean }[] = [];
   const hanging = hangingFetch(seen);
   const fetchImpl = (async (url: string, init: RequestInit) => {
-    if (url.endsWith('/connect')) {
+    if (url.split('?')[0].endsWith('/connect')) {
       return json(200, { success: true, provider: 'gemini', credential: 'sealed', keyHint: 'h', verified: true });
     }
     if (url.endsWith('/api/tags')) return json(200, { models: [{ name: 'llama3.2:latest' }] });

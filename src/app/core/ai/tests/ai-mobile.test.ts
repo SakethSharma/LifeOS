@@ -82,7 +82,7 @@ test('client: an address entered later is used on the next request (read per req
   assert.equal(await code(c.test('openai', CREDENTIAL)), 'BACKEND_UNAVAILABLE');
   url = API;
   assert.equal(await code(c.test('openai', CREDENTIAL)), 'ok');
-  assert.equal(calls[0].url, `${API}/api/ai/test`);
+  assert.equal(calls[0].url, `${API}/api/ai/test?ngsw-bypass=true`);
 });
 
 test('client: headers — access code and credential to the https backend; never to same origin', async () => {
@@ -96,7 +96,7 @@ test('client: headers — access code and credential to the https backend; never
   const same = client(() => json({ success: true, provider: 'openai' }), { baseUrl: '' });
   await same.c.test('openai', CREDENTIAL);
   assert.equal((same.calls[0].init.headers as Record<string, string>)['x-lifeos-access'], undefined);
-  assert.equal(same.calls[0].url, '/api/ai/test');
+  assert.equal(same.calls[0].url, '/api/ai/test?ngsw-bypass=true');
 });
 
 test('client: network failure, offline, timeout', async () => {

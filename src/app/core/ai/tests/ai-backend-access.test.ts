@@ -84,7 +84,7 @@ test('client: the website (same origin) never sends an access code, even if one 
 
   await c.test('gemini', 'sealed');
 
-  assert.equal(calls[0].url, '/api/ai/test');
+  assert.equal(calls[0].url, '/api/ai/test?ngsw-bypass=true');
   assert.equal(calls[0].headers[AI_ACCESS_HEADER], undefined);
   assert.equal(calls[0].headers[AI_CREDENTIAL_HEADER], 'sealed');
 });
@@ -124,7 +124,7 @@ test('manager: ACCESS_DENIED never marks a saved provider key as failed', async 
     fetch: (async (url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       if (deny) return json(401, { success: false, errorCode: 'ACCESS_DENIED' });
-      if (url.endsWith('/connect')) {
+      if (url.split('?')[0].endsWith('/connect')) {
         return json(200, { success: true, provider: body['provider'], credential: 'sealed-gemini', keyHint: 'AIza••••••••1234', verified: true });
       }
       return json(200, { success: true, provider: body['provider'], message: 'ok' });
